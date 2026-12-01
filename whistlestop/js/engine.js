@@ -702,7 +702,7 @@ export async function search(rawInput, data, deps = {}) {
   }
 
   // Live pricing (optional). Estimates pick the candidates; real quotes decide.
-  const live = { active: false, calls: 0, requested: 0, priced: 0, hotelsPriced: 0, rejectedByTimetable: 0, droppedByStops: 0, droppedByLength: 0, error: null, unpriced: [], dropped: [] };
+  const live = { active: false, calls: 0, requested: 0, priced: 0, hotelsPriced: 0, rejectedByTimetable: 0, droppedByStops: 0, droppedByLength: 0, relaxedByStops: [], relaxed: false, longestMainMinutes: 0, error: null, unpriced: [], dropped: [] };
   const byScore = (x, y) => x.score - y.score || x.travelMinutes - y.travelMinutes;
   if (deps.livePrices) await refineFlights(itineraries, opts, ctx, deps, live);
   if (deps.liveHotel) await refineHotels(itineraries, opts, ctx, deps, live);
@@ -727,6 +727,16 @@ export async function search(rawInput, data, deps = {}) {
     itineraries.splice(0, itineraries.length, ...within);
   }
 
+  // Your settings can contradict each other (nonstop only AND a flight of 8+ hours, to a city only 7 hours away).
+  // When nothing at all survives the stop limit, show the real flights that meet the rest of your settings with
+  // the stops you ruled out, and say so - an empty page helps no one.
+  if (live.active && live.relaxedByStops.length && !itineraries.some(isVerified)) {
+    live.relaxed = true;
+    for (const it of live.relaxedByStops) {
+      if (opts.travellers > 1 || opts.hopTravellers > 1) partyScale(it, opts);
+      itineraries.push(it);
+    }
+  }
   itineraries.sort(byScore);
 
   // When live fares are on, only trips whose flights were ALL live-priced may win -
@@ -1020,9 +1030,11 @@ function applyQuotes(it, byKey, opts, ctx) {
   if (!chosen) {
     // real flights exist, but either none connect in time (null) or none keep to your stop limit ("stops")
     const works = (relax) => !!chooseFlights(it, quoted, opts.valuePerHour, { ...opts, ...relax });
-    if (opts.minFlightHours > 0 && works({ minFlightHours: 0 })) return "length";
+    // The minimum length is what the traveller is after, so when the two settings clash it is the stop limit
+    // that gives way (flights of that length exist, they just have a stop).
     if (Number.isFinite(opts.maxLayovers) && works({ maxLayovers: Infinity })) return "stops";
-    return opts.minFlightHours > 0 && Number.isFinite(opts.maxLayovers) && works({ minFlightHours: 0, maxLayovers: Infinity }) ? "stops" : null;
+    if (opts.minFlightHours > 0 && works({ minFlightHours: 0 })) return "length";
+    return opts.minFlightHours > 0 && Number.isFinite(opts.maxLayovers) && works({ minFlightHours: 0, maxLayovers: Infinity }) ? "length" : null;
   }
   const pick = new Map(chosen.idx.map((i, k) => [it.legs[i].id, chosen.picked[k]]));
   // spare time beyond the minimum goes into the gap between the two tickets
@@ -1313,9 +1325,17 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
   for (const it of itineraries) {
     if (it.mode !== "air") { kept.push(it); continue; }
     const next = applyQuotes(it, byKey, opts, ctx);
-    if (next === "stops") live.droppedByStops++;
-    else if (next === "length") live.droppedByLength++;
-    else if (next) kept.push(next);
+    if (next === "stops") {
+      live.droppedByStops++;
+      // Kept aside: if NOTHING keeps to the stop limit, these (same real fares, stops allowed) are what we show.
+      const relaxed = applyQuotes(it, byKey, { ...opts, maxLayovers: Infinity }, ctx);
+      if (relaxed && relaxed !== "stops" && relaxed !== "length") live.relaxedByStops.push(relaxed);
+    } else if (next === "length") {
+      live.droppedByLength++;
+      const main = it.legs.find((l) => l.kind === "flight" && l.role === "main");
+      const q = main && byKey.get(`${main.date || ""}|${main.fromCode}-${main.toCode}`);
+      for (const o of q ? quoteOptions(q) : []) if (Number.isFinite(o.minutes)) live.longestMainMinutes = Math.max(live.longestMainMinutes || 0, o.minutes);
+    } else if (next) kept.push(next);
     else {
       live.rejectedByTimetable++;
       if (live.dropped.length < 60) live.dropped.push(it.route.join(">"));
@@ -1384,8 +1404,19 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
   const out = [];
   if (live.error && live.active) out.push(`Some live price lookups failed (${live.error}); routes that depend on them are shown as estimates.`);
   else if (live.error) out.push(`Live prices were unavailable (${live.error}) — showing estimates instead.`);
-  if (live.droppedByLength) out.push(`${live.droppedByLength} route${live.droppedByLength > 1 ? "s were" : " was"} left out because the long flight is shorter than your ${opts.minFlightHours}-hour minimum.`);
-  if (live.droppedByStops) out.push(`${live.droppedByStops} route${live.droppedByStops > 1 ? "s were" : " was"} left out because ${live.droppedByStops > 1 ? "they have" : "it has"} more than ${opts.maxLayovers === 0 ? "no layovers" : `${opts.maxLayovers} layover${opts.maxLayovers > 1 ? "s" : ""}`} (your stop limit).`);
+  const limit = opts.maxLayovers === 0 ? "no layovers" : `${opts.maxLayovers} layover${opts.maxLayovers > 1 ? "s" : ""}`;
+  if (live.relaxed) {
+    const longEnough = opts.minFlightHours > 0 ? ` and at least ${opts.minFlightHours} hours long` : "";
+    out.unshift(`No flight is both within your stop limit (${limit})${longEnough}, so these are the real flights that meet your other settings, with the stops you ruled out.`);
+    if (opts.minFlightHours > 0 && !opts.positioningEnd) out.splice(1, 0, `For a nonstop flight that long, switch on "Check a stopover" to fly into another city first and then on to your destination.`);
+  } else if (live.droppedByStops) {
+    out.push(`${live.droppedByStops} route${live.droppedByStops > 1 ? "s were" : " was"} left out because ${live.droppedByStops > 1 ? "they have" : "it has"} more than ${limit} (your stop limit).`);
+  }
+  if (live.droppedByLength) {
+    const longest = live.longestMainMinutes ? ` The longest real flight found takes ${hoursMinutes(live.longestMainMinutes)}.` : "";
+    out.push(`${live.droppedByLength} route${live.droppedByLength > 1 ? "s were" : " was"} left out because the long flight is shorter than your ${opts.minFlightHours}-hour minimum.${longest}`);
+    if (!opts.positioningEnd) out.push(`To get a longer flight into another city and then on to your destination, switch on "Check a stopover".`);
+  }
   if (live.rejectedByTimetable) out.push(`${live.rejectedByTimetable} route${live.rejectedByTimetable > 1 ? "s were" : " was"} dropped because the real flight times don't connect (for example, the short flight lands after the long one has left).`);
   else if (live.requested > 0 && live.priced === 0) out.push("The live price provider returned no fares for these routes — showing estimates instead.");
   const a = countHubs(origin, preWindow, opts, ctx);
