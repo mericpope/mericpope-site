@@ -209,6 +209,24 @@
         <datalist id="programs"></datalist>
       </fieldset>
 
+      <fieldset class="group" id="stopsGroup">
+        <legend>Stops and sleep</legend>
+        <div class="rank-grid">
+          <label class="fbox small"><span class="flabel">Most layovers I'll accept</span>
+            <select id="maxStops">
+              <option value="">Any number</option>
+              <option value="2">Up to 2</option>
+              <option value="1">Up to 1</option>
+              <option value="0">Nonstop only</option>
+            </select></label>
+          <label class="fbox small"><span class="flabel">Each layover feels like ($)</span><input id="layoverCost" type="number" min="0" max="1000" step="5" value="30" inputmode="decimal" /></label>
+          <label class="fbox small"><span class="flabel">Long flight at least (hours)</span><input id="minHours" type="number" min="0" max="16" step="0.5" value="0" inputmode="decimal" /></label>
+          <label class="fbox small"><span class="flabel">A night asleep in the air is worth ($)</span><input id="sleepValue" type="number" min="0" max="1000" step="5" value="0" inputmode="decimal" /></label>
+          <label class="fbox small"><span class="flabel">...if it covers this many night hours</span><input id="sleepHours" type="number" min="3" max="10" step="0.5" value="6" inputmode="decimal" /></label>
+        </div>
+        <p class="note">A layover is a stop inside a flight, or an extra flight you change onto; a stopover you ask for doesn't count. “Long flight at least” leaves out shorter long flights, such as NYC to Europe only on a flight long enough to sleep through. A night is 22:00 to 08:00 on the departure airport's clock.</p>
+      </fieldset>
+
       <fieldset class="group">
         <legend>Ranking</legend>
         <div class="rank-grid">

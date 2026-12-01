@@ -9,10 +9,14 @@ import { LIVE_PROVIDER_URL } from "./config.js";
 import { haversineKm } from "./geo.js";
 
 const $ = (id) => document.getElementById(id);
+const DEFAULT_LAYOVER_COST = 30; // dollars of annoyance per layover, until the traveller changes it
+// Ranking is by "value" (not just price) once any of the personal weights is set.
+const weighted = (q) => +q.valuePerHour > 0 || +q.layoverPenalty > 0 || +q.sleepValue > 0;
 const els = {
   form: $("form"), from: $("from"), to: $("to"), date: $("date"), before: $("before"), after: $("after"),
   overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"),
   value: $("value"), cents: $("cents"),
+  maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"),
   go: $("go"), status: $("status"), notice: $("notice"), results: $("results"), summary: $("summary"), recent: $("recent"),
   rdate: $("rdate"), returnBox: $("returnBox"), roundbar: $("roundbar"), travellers: $("travellers"), stay: $("stay"), stayWrap: $("stayWrap"),
   groupRow: $("groupRow"), splitFields: $("splitFields"), from2: $("from2"), name1: $("name1"), name2: $("name2"), hosts2: $("hosts2"), balances: $("balances"), awardList: $("awardList"), pointsSunk: $("pointsSunk"),
@@ -114,6 +118,7 @@ function prefState() {
   return {
     bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
     owncar: els.owncar.checked, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
+    maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
     groupSplit: radio("groupmode") === "split", from2: els.from2.value, name1: els.name1.value, name2: els.name2.value, hosts2: els.hosts2.checked,
   };
@@ -131,7 +136,7 @@ function syncReturn() {
 
 function updatePrefsUi() {
   const p = prefState();
-  const n = [p.bags !== "personal", p.overnight, !p.positioning, p.owncar, +p.value > 0, p.rank === "points"].filter(Boolean).length;
+  const n = [p.bags !== "personal", p.overnight, !p.positioning, p.owncar, +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
   els.prefcount.textContent = n;
   els.prefcount.hidden = n === 0;
   els.stopoverWrap.hidden = !p.positioningEnd;
@@ -189,6 +194,9 @@ function restoreForm() {
     els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar;
     if ([...els.stopoverHours.options].some((o) => o.value === String(s.stopoverHours))) els.stopoverHours.value = String(s.stopoverHours);
     els.value.value = s.value ?? 0; els.cents.value = s.cents ?? 1.4;
+    if ([...els.maxStops.options].some((o) => o.value === String(s.maxStops ?? ""))) els.maxStops.value = String(s.maxStops ?? "");
+    els.layoverCost.value = s.layoverCost ?? DEFAULT_LAYOVER_COST; els.minHours.value = s.minHours ?? 0;
+    els.sleepValue.value = s.sleepValue ?? 0; els.sleepHours.value = s.sleepHours ?? 6;
     setRadio("rank", s.rank === "points" ? "points" : "cash");
     setRadio("bags", BAG_VALUES.includes(s.bags) ? s.bags : "personal");
     if (Array.isArray(s.modes)) document.querySelectorAll('input[name="mode"]').forEach((i) => { i.checked = s.modes.includes(i.value); });
@@ -405,8 +413,21 @@ function waitBetweenFlights(it) {
 }
 
 // ---------- results: best card ----------
+// "Nonstop" or "2 layovers" for the whole trip (stops inside each flight plus each extra flight you change
+// onto), and "Sleep on the plane" when a flight covers enough of the night. Only said when we really know.
+function stopTag(it) {
+  const fl = flightsOf(it);
+  if (!fl.length || !fl.every((l) => Number.isFinite(l.stops))) return "";
+  if (it.layovers === 0) return `<span class="tag">Nonstop</span>`;
+  const d = it.layoverDetail || {};
+  const why = [d.inFlight ? `${d.inFlight} in a flight` : "", d.connections ? `${d.connections} change${d.connections > 1 ? "s" : ""} between flights` : ""].filter(Boolean).join(" + ");
+  return `<span class="tag${it.layovers > 1 ? " warn" : ""}" title="${esc(why)}">${it.layovers} layover${it.layovers > 1 ? "s" : ""}</span>`;
+}
+const sleepTag = (it) => (it.sleepsOnPlane ? `<span class="tag live" title="${Math.round(it.nightFlyingMinutes / 6) / 10} hours of the night in the air">Sleep on the plane</span>` : "");
+
 function tagsHtml(it) {
   const out = [];
+  out.push(stopTag(it), sleepTag(it));
   if (it.separateTickets) out.push(`<span class="tag warn">${it.flightCount} tickets</span>`);
   if (it.hotelNights) out.push(`<span class="tag">${I.bed}${it.hotelNights} night${it.hotelNights > 1 ? "s" : ""}</span>`);
   if (flightsOf(it).length && allLive(it)) out.push(`<span class="tag live">Live fares</span>`);
@@ -475,6 +496,8 @@ function rowHtml(it) {
   const diff = it.totalCost - view.res.best.totalCost;
   const tt = transitTag(it);
   const tags = [
+    stopTag(it),
+    sleepTag(it),
     it.separateTickets ? `<span class="tag warn">${it.flightCount} tickets</span>` : "",
     it.hotelNights ? `<span class="tag">${I.bed}${it.hotelNights} night${it.hotelNights > 1 ? "s" : ""}</span>` : "",
     isDirect ? `<span class="tag">Direct</span>` : "",
@@ -492,7 +515,7 @@ function listHtml() {
   const list = sortedItems();
   const SHOW = 8;
   const shown = view.showAll ? list : list.slice(0, SHOW);
-  const valued = +view.query.valuePerHour > 0;
+  const valued = weighted(view.query);
   const sortOpts = [[valued ? "score" : "price", valued ? "Best value first" : "Cheapest first"], ["time", "Fastest first"], ...(ptsState.awards.length && ptsApplies(view.query) ? [["points", "Cheapest with my points"]] : [])];
   const filterBtns = FILTERS.map(([k, label]) => `<button type="button" data-filter="${k}" aria-pressed="${view.filter === k}">${label}</button>`).join("");
   return `<div class="listhead">
@@ -563,7 +586,7 @@ function renderResults() {
 
 function render(res, query, { summary = true } = {}) {
   if (summary) els.summary.innerHTML = summaryHtml(query);
-  view = { res, query, items: [], filter: "all", sort: query.rankBy === "points" && ptsState.awards.length && ptsApplies(query) ? "points" : +query.valuePerHour > 0 ? "score" : "price", showAll: false, trip: null };
+  view = { res, query, items: [], filter: "all", sort: query.rankBy === "points" && ptsState.awards.length && ptsApplies(query) ? "points" : weighted(query) ? "score" : "price", showAll: false, trip: null };
   // Real data only: with flights selected, nothing is shown unless live prices came back.
   if (res.input.modes.has("air") && !res.live?.active) {
     els.notice.innerHTML = noticeHtml(res);
@@ -760,7 +783,7 @@ function setPoints(next) {
 function refreshPoints() {
   renderPointsPrefs();
   if (!view) return;
-  const valued = +view.query.valuePerHour > 0;
+  const valued = weighted(view.query);
   if (radio("rank") === "points" && ptsState.awards.length) view.sort = "points";
   else if (view.sort === "points") view.sort = valued ? "score" : "price";
   const list = $("list");
@@ -828,6 +851,7 @@ async function livePrices(pairs, date, info = {}) {
     fill: info.group === "main" && info.round !== 2 && !info.batch ? "1" : "0",
     bags: String(info.bags ? 1 : 0),
     ...(info.travellers > 1 ? { adults: String(info.travellers) } : {}),
+    ...(info.minFlightHours > 0 ? { minflight: String(info.minFlightHours) } : {}),
     pairs: pairs.map((p) => `${p.from}-${p.to}${p.expected ? `:${Math.round(p.expected)}` : ""}`).join(","),
   });
   return cached(`/flight?${qs}`, async () => {
@@ -884,6 +908,7 @@ function queryFromForm() {
     beforeHours: els.before.value, afterHours: els.after.value, modes: modes(),
     overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar,
     valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags,
+    maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minHours, sleepValue: p.sleepValue, sleepHours: p.sleepHours,
   };
 }
 
@@ -1047,12 +1072,13 @@ $("reset-prefs").addEventListener("click", () => {
   setRadio("bags", "personal"); setRadio("rank", "cash");
   els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false;
   els.value.value = 0; els.cents.value = 1.4;
+  els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;
   saveForm();
 });
 els.prefs.addEventListener("change", () => { saveForm(); });
 // Ranking inputs re-sort instantly without re-geocoding (the live lookups are cached, so this costs nothing).
 let timer;
-for (const el of [els.value]) {
+for (const el of [els.value, els.layoverCost, els.sleepValue, els.sleepHours]) {
   el.addEventListener("input", () => {
     if (!places || !view) return;
     clearTimeout(timer);
