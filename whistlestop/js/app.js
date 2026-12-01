@@ -1,6 +1,8 @@
 import { search, searchRoundTrip, returnLeg } from "./engine.js";
 import { planGroup } from "./group.js";
 import { PROGRAMS, loadPoints, savePoints, addAward, removeAward, setBalance, removeBalance, awardsForLeg, legDate, pointsOptions, pointsRank, describeOption } from "./points.js";
+import { airlineCodeOf, airlineName, programsFor, ASOF } from "./partners.js";
+import { acceptAwards, isFromExtension } from "./extbridge.js";
 import { HUBS, LINKS } from "./data/hubs.js";
 import { suggest } from "./places.js";
 import { attachCombobox } from "./combobox.js";
@@ -27,6 +29,8 @@ const STORE = "whistlestop:form:v1";
 const RECENT = "whistlestop:recent:v1";
 const DATA = { hubs: HUBS, links: LINKS };
 const BAG_VALUES = ["personal", "carryon", "checked1", "checked2"];
+const CABIN_LABEL = { 1: "Economy", 2: "Premium economy", 3: "Business", 4: "First", economy: "Economy", premium: "Premium economy", business: "Business", first: "First", lieflat: "Lie-flat bed" };
+const cabinText = (q) => (CABIN_LABEL[q.cabin] && CABIN_LABEL[q.cabin] !== "Economy" ? `${CABIN_LABEL[q.cabin]} · ` : "");
 const BAG_LABEL = { personal: "Personal item", carryon: "Cabin bag", checked1: "1 checked bag", checked2: "2 checked bags" };
 
 const getSuggestions = (text, signal) => suggest(text, HUBS, { signal });
@@ -116,7 +120,7 @@ document.addEventListener("click", (e) => {
 
 function prefState() {
   return {
-    bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
+    cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
     owncar: els.owncar.checked, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
     maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
@@ -136,7 +140,7 @@ function syncReturn() {
 
 function updatePrefsUi() {
   const p = prefState();
-  const n = [p.bags !== "personal", p.overnight, !p.positioning, p.owncar, +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
+  const n = [p.cabin !== "economy", p.bags !== "personal", p.overnight, !p.positioning, p.owncar, +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
   els.prefcount.textContent = n;
   els.prefcount.hidden = n === 0;
   els.stopoverWrap.hidden = !p.positioningEnd;
@@ -145,7 +149,8 @@ function updatePrefsUi() {
   // about 8 more searches (14 with a night)
   // a whole area (Europe, Italy) prices a bounded set of the most promising trips; no stopover is offered into it
   const area = !!(toBox.place?.region || fromBox.place?.region);
-  const oneWay = area ? 8 : (p.overnight ? 20 : 13) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0);
+  // a lie-flat seat prices two classes (business and first), so every search is looked up twice
+  const oneWay = (area ? 8 : (p.overnight ? 20 : 13) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0)) * (p.cabin === "lieflat" ? 2 : 1);
   // people starting in different places: only offered for 2+ travellers, one way
   const many = +p.travellers >= 2;
   els.groupRow.hidden = !many;
@@ -201,6 +206,7 @@ function restoreForm() {
     els.sleepValue.value = s.sleepValue ?? 0; els.sleepHours.value = s.sleepHours ?? 6;
     setRadio("rank", s.rank === "points" ? "points" : "cash");
     setRadio("bags", BAG_VALUES.includes(s.bags) ? s.bags : "personal");
+    setRadio("cabin", ["economy", "premium", "business", "first", "lieflat"].includes(s.cabin) ? s.cabin : "economy");
     if (Array.isArray(s.modes)) document.querySelectorAll('input[name="mode"]').forEach((i) => { i.checked = s.modes.includes(i.value); });
   }
   updatePrefsUi();
@@ -324,7 +330,7 @@ function summaryHtml(q, returnDate = "") {
       <b>${esc(shortName(q.origin))} ${returnDate ? "⇄" : "→"} ${esc(dest)}</b><span class="sep"></span>
       <span>${esc(dayLabel(q.date))}${returnDate ? ` – ${esc(dayLabel(returnDate))}` : ""}</span><span class="sep"></span>
       <span>${hoursText(q.beforeHours)} to start · ${hoursText(q.afterHours)} to finish</span><span class="sep"></span>
-      <span>${esc(BAG_LABEL[q.bags])}</span>${q.travellers > 1 ? `<span class="sep"></span><span>${q.travellers} travellers</span>` : ""}
+      <span>${esc(cabinText(q) + BAG_LABEL[q.bags])}</span>${q.travellers > 1 ? `<span class="sep"></span><span>${q.travellers} travellers</span>` : ""}
     </div>
     <button type="button" class="pillbtn" data-edit>${I.edit}Edit search</button>`;
 }
@@ -693,6 +699,7 @@ function tripHtml(it, res, query) {
     ["Door to door", dur(it.travelMinutes)],
     w >= 30 ? ["Waiting", dur(w)] : null,
     ["Bags", BAG_LABEL[query.bags]],
+    CABIN_LABEL[query.cabin] && CABIN_LABEL[query.cabin] !== "Economy" ? ["Class", CABIN_LABEL[query.cabin]] : null,
     ["Tickets", nFlights > 1 ? `${nFlights} separate` : nFlights === 1 ? "1" : ""],
   ].filter((x) => x && x[1]).map(([k, v]) => `<div><span>${k}</span><span>${esc(v)}</span></div>`).join("");
   const bagWarn = it.checkedBags ? `<div class="notice" style="margin:14px 0 0"><b>Checked-bag fees are not in this total.</b> You asked for ${it.checkedBags} per traveller${nFlights > 1 ? `, and the fee applies on each of the ${nFlights} tickets` : ""}.</div>` : "";
@@ -735,12 +742,25 @@ function ptsChip(it) {
   return b ? `<span class="tag pts">or ${money(b.cash)} + ${num(b.pointsTotal)} pts</span>` : "";
 }
 
+// Which programs can book this airline's flights, so you check three sites rather than thirty. Their own
+// award search opens in a new tab; the extension (or the form below) brings the price back here.
+function checkPrograms(l, have) {
+  const code = airlineCodeOf(l);
+  const list = code ? programsFor(code) : [];
+  if (code && !list.length) return `<div class="ptshint">No points program to check for ${esc(airlineName(code) || code)}: it has no award program, or it isn’t in Whistlestop’s partner table yet.</div>`;
+  if (!list.length) return "";
+  const done = new Set(have.map((x) => x.program));
+  const links = list.map((p) => `<a class="ptscheck${p.own ? " own" : ""}" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer" title="${esc(p.why)}">${esc(p.program)}${done.has(p.program) ? " ✓" : ""}</a>`).join("");
+  const route = `${l.fromCode} → ${l.toCode}${legDate(l) ? " · " + dayLabel(legDate(l)) : ""}`;
+  return `<div class="ptscheckbox"><div class="ptscheck-head">Check points for ${esc(airlineName(code) || code)} on <span class="ptsroute">${esc(route)}</span></div><div class="ptschecks">${links}</div><div class="ptshint">Programs that usually book this airline (${esc(ASOF)}). Partner rules change, so confirm on the program’s site. Their site opens in a new tab; save the price with the browser extension or the form below.</div></div>`;
+}
+
 function pointsPanel(l, query) {
   if (!ptsApplies(query)) return "";
   const have = awardsForLeg(l, ptsState.awards);
   const chips = have.map((x) => `<span class="ptschip"><span><b>${num(x.points)}</b> ${esc(x.program)} + ${money(x.fees)}${x.date ? "" : " · any date"}</span><button type="button" data-award-del="${esc(x.id)}" aria-label="Remove this points price">×</button></span>`).join("");
   const lastProgram = ptsState.awards.length ? ptsState.awards[ptsState.awards.length - 1].program : "";
-  return `<div class="ptsbox">${chips}<details class="ptsadd"><summary>${have.length ? "Add another points price" : "Have a points price for this flight?"}</summary>
+  return `<div class="ptsbox">${chips}${checkPrograms(l, have)}<details class="ptsadd"><summary>${have.length ? "Add another points price" : "Have a points price for this flight?"}</summary>
     <form data-award-form data-from="${esc(l.fromCode)}" data-to="${esc(l.toCode)}" data-date="${esc(legDate(l))}">
       <label>Program<input name="program" list="programs" placeholder="e.g. Delta SkyMiles" value="${esc(lastProgram)}" autocomplete="off" required /></label>
       <label>Points<input name="points" type="number" min="1" step="1" inputmode="numeric" placeholder="21200" required /></label>
@@ -792,6 +812,31 @@ function refreshPoints() {
   if (list) list.innerHTML = listHtml();
   if (view.trip && !els.vTrip.hidden) renderTrip();
 }
+
+// ---------- the browser extension ----------
+// It reads a points price off an airline page you are looking at and hands it over. Only messages the
+// extension's bridge posts to THIS page are read, and every price is re-checked like one you typed.
+let extConnected = false;
+function showExtStatus() {
+  const el = $("extStatus");
+  if (el) el.textContent = extConnected ? "Browser extension: connected. Prices you save with it appear here." : "Browser extension: not detected. See the extension folder’s README to add it to Chrome.";
+}
+window.addEventListener("message", (e) => {
+  if (!isFromExtension(e)) return;
+  const d = e.data;
+  if (d.type === "hello") { extConnected = true; showExtStatus(); return; }
+  if (d.type !== "awards") return;
+  const { ok } = acceptAwards(d.awards);
+  if (ok.length) {
+    let next = ptsState;
+    for (const a of ok) next = addAward(next, a);
+    setPoints(next);
+  }
+  window.postMessage({ source: "whistlestop-page", type: "awards-received", ids: ok.map((a) => a.id), count: ok.length }, location.origin);
+  if (ok.length) setStatus(`Added ${ok.length} points price${ok.length > 1 ? "s" : ""} from the extension.`);
+});
+window.postMessage({ source: "whistlestop-page", type: "ready" }, location.origin);
+showExtStatus();
 
 document.addEventListener("submit", (e) => {
   const f = e.target.closest("[data-award-form]");
@@ -854,6 +899,7 @@ async function livePrices(pairs, date, info = {}) {
     bags: String(info.bags ? 1 : 0),
     ...(info.travellers > 1 ? { adults: String(info.travellers) } : {}),
     ...(info.minFlightHours > 0 ? { minflight: String(info.minFlightHours) } : {}),
+    ...(info.cabin > 1 ? { cabin: String(info.cabin) } : {}),
     pairs: pairs.map((p) => `${p.from}-${p.to}${p.expected ? `:${Math.round(p.expected)}` : ""}`).join(","),
   });
   return cached(`/flight?${qs}`, async () => {
@@ -868,6 +914,8 @@ async function livePrices(pairs, date, info = {}) {
     if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
     // Fares for several seats are only real if the proxy priced that many seats and says what its price means.
     if (info.travellers > 1 && body.adults !== info.travellers) throw new Error("the price proxy is out of date and priced one seat - it needs updating for more than one traveller");
+    // A Worker that doesn't know about classes ignores the setting and sends economy fares: never show those as business.
+    if (info.cabin > 1 && body.cabin !== info.cabin) throw new Error("the price proxy is out of date and priced economy - it needs updating for other classes");
     if (info.travellers > 1 && body.partyPrice === "unverified") throw new Error("prices for more than one traveller aren’t verified yet");
     return body.results || [];
   });
@@ -909,7 +957,7 @@ function queryFromForm() {
     origin: places.origin, destination: places.destination, freeStay: places.stay || null, travellers: +els.travellers.value || 1, date: els.date.value, returnDate: p.round ? els.rdate.value : "",
     beforeHours: els.before.value, afterHours: els.after.value, modes: modes(),
     overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar,
-    valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags,
+    valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags, cabin: p.cabin,
     maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minHours, sleepValue: p.sleepValue, sleepHours: p.sleepHours,
   };
 }
@@ -983,7 +1031,7 @@ function renderGroup() {
   const { g, query } = groupState;
   const names = g.people.join(" + ");
   els.roundbar.innerHTML = "";
-  els.summary.innerHTML = `<div class="facts"><b>${esc(names)} → ${esc(shortName(query.destination))}</b><span class="sep"></span><span>${esc(dayLabel(query.date))}</span><span class="sep"></span><span>${esc(BAG_LABEL[query.bags])}</span></div><button type="button" class="pillbtn" data-edit>${I.edit}Edit search</button>`;
+  els.summary.innerHTML = `<div class="facts"><b>${esc(names)} → ${esc(shortName(query.destination))}</b><span class="sep"></span><span>${esc(dayLabel(query.date))}</span><span class="sep"></span><span>${esc(cabinText(query) + BAG_LABEL[query.bags])}</span></div><button type="button" class="pillbtn" data-edit>${I.edit}Edit search</button>`;
   const far = g.runs.far;
   if (LIVE_PROVIDER_URL && !far.live?.active) {
     els.notice.innerHTML = noticeHtml(far);
@@ -1071,7 +1119,7 @@ $("close-prefs").addEventListener("click", () => els.prefs.close());
 $("apply-prefs").addEventListener("click", () => els.prefs.close());
 els.prefs.addEventListener("click", (e) => { if (e.target === els.prefs) els.prefs.close(); });
 $("reset-prefs").addEventListener("click", () => {
-  setRadio("bags", "personal"); setRadio("rank", "cash");
+  setRadio("bags", "personal"); setRadio("rank", "cash"); setRadio("cabin", "economy");
   els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false;
   els.value.value = 0; els.cents.value = 1.4;
   els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;

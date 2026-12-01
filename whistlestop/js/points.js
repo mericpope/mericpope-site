@@ -17,6 +17,7 @@ export const PROGRAMS = [
   "British Airways Avios", "Iberia Avios", "Aer Lingus AerClub", "Virgin Atlantic Flying Club", "Air Canada Aeroplan",
   "Air France-KLM Flying Blue", "Lufthansa Miles & More", "Turkish Miles&Smiles", "Qatar Privilege Club", "Emirates Skywards",
   "Singapore KrisFlyer", "Cathay Asia Miles", "JAL Mileage Bank", "Qantas Frequent Flyer", "Finnair Plus",
+  "ANA Mileage Club", "Korean Air SkyPass", "TAP Miles&Go", "SAS EuroBonus", "Icelandair Saga Club", "Avianca LifeMiles", "Etihad Guest", "Aeromexico Club Premier",
 ];
 
 export const DEFAULT_CPP = 1.2; // cents per point when you haven't said

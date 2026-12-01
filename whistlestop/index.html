@@ -176,6 +176,18 @@
       <button type="button" id="close-prefs" class="roundbtn" aria-label="Close preferences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <div class="sheet-body">
+      <fieldset class="group" id="cabinGroup">
+        <legend>Class and seat</legend>
+        <div class="seg" role="radiogroup" aria-label="Flight class">
+          <label><input type="radio" name="cabin" value="economy" checked /><span>Economy</span></label>
+          <label><input type="radio" name="cabin" value="premium" /><span>Premium economy</span></label>
+          <label><input type="radio" name="cabin" value="business" /><span>Business</span></label>
+          <label><input type="radio" name="cabin" value="first" /><span>First</span></label>
+          <label><input type="radio" name="cabin" value="lieflat" /><span>Lie-flat bed</span></label>
+        </div>
+        <p class="note">Prices are real Google Flights fares for that cabin, so they need live prices. “Lie-flat bed” is about the seat, not the name: airlines put flat beds in business on some aircraft and first on others, so both are priced (twice the searches) and only flights Google itself describes as lie-flat count. Applies to your next search.</p>
+      </fieldset>
+
       <fieldset class="group">
         <legend>Bags</legend>
         <div class="bagopts">
@@ -197,6 +209,7 @@
       <fieldset class="group" id="pointsGroup">
         <legend>My points</legend>
         <p class="note" style="margin-top:0">Airlines don’t let anyone read award prices automatically, and Google doesn’t show them. So you type in the points price you find on the airline’s site, on the flight in a trip, and Whistlestop compares it with the cash price everywhere that flight appears. Everything here stays in this browser.</p>
+        <p class="note" id="extStatus" style="margin-top:0"></p>
         <label class="switchrow"><span><b>My points are already paid for</b><small>Count them as $0. Off: each point is worth the cents set under Ranking.</small></span><input id="pointsSunk" type="checkbox" role="switch" /><i class="track"></i></label>
         <div id="balances"></div>
         <div class="bal-add">

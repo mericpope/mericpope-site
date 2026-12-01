@@ -91,6 +91,20 @@ const dayOf = (clock) => String(clock).slice(0, 10);
 
 const clamp = (v, lo, hi, dflt) => (Number.isFinite(+v) && v !== "" && v !== null ? Math.min(hi, Math.max(lo, +v)) : dflt);
 
+export const CABINS = { economy: 1, premium: 2, business: 3, first: 4 };
+export const CABIN_NAMES = { 1: "Economy", 2: "Premium economy", 3: "Business", 4: "First" };
+
+// What the traveller asked for in the cabin: a class (1-4, or its name) OR a seat feature. "lieflat" means a bed
+// that lies flat, which airlines put in business on some aircraft and first on others - so both classes are
+// priced and only flights Google itself describes as lie-flat count.
+const LIE_FLAT = /lie[\s-]*flat|flat[\s-]*bed|fully[\s-]*flat/i;
+export const hasLieFlat = (o) => Array.isArray(o?.features) && o.features.some((f) => LIE_FLAT.test(f));
+function cabinSettings(input) {
+  if (input.cabin === "lieflat" || input.seat === "lieflat") return { seat: "lieflat", cabins: [3, 4], cabin: 3 };
+  const n = CABINS[input.cabin] ?? (Number.isInteger(+input.cabin) && +input.cabin >= 1 && +input.cabin <= 4 ? +input.cabin : 1);
+  return { seat: "", cabins: [n], cabin: n };
+}
+
 // A place may stand for a whole area ("Europe", "Italy"): then it is any airport there, with no ground leg.
 function placeWithRegion(p) {
   if (!p || !p.region) return p;
@@ -138,6 +152,9 @@ export function normalize(input) {
     // Only fly the long flight if it is at least this many hours (0 = no minimum): "NYC to Europe, but only a
     // flight long enough to sleep through". Applies to the main flight, not to short hops.
     minFlightHours: clamp(input.minFlightHours, 0, 16, 0),
+    // Travel class: 1 economy, 2 premium economy, 3 business, 4 first (a name works too). Only real fares exist for
+    // the higher classes - our estimate model is economy-only and is never scaled up to guess them.
+    ...cabinSettings(input),
     pointsCents: clamp(input.pointsCents, 0.1, 10, 1.4),
     rankBy: input.rankBy === "points" ? "points" : "cash",
     // Bags per traveller. "carryon" re-prices every flight WITH a cabin bag (real data from the
@@ -749,7 +766,7 @@ export async function search(rawInput, data, deps = {}) {
   }
 
   // Live pricing (optional). Estimates pick the candidates; real quotes decide.
-  const live = { active: false, calls: 0, requested: 0, priced: 0, hotelsPriced: 0, rejectedByTimetable: 0, droppedByStops: 0, droppedByLength: 0, relaxedByStops: [], relaxed: false, longestMainMinutes: 0, error: null, unpriced: [], dropped: [] };
+  const live = { active: false, calls: 0, requested: 0, priced: 0, hotelsPriced: 0, rejectedByTimetable: 0, droppedByStops: 0, droppedByLength: 0, droppedBySeat: 0, relaxedByStops: [], relaxed: false, longestMainMinutes: 0, error: null, unpriced: [], dropped: [] };
   const byScore = (x, y) => x.score - y.score || x.travelMinutes - y.travelMinutes;
   if (deps.livePrices) await refineFlights(itineraries, opts, ctx, deps, live);
   if (deps.liveHotel) await refineHotels(itineraries, opts, ctx, deps, live);
@@ -980,10 +997,26 @@ function liveFlightLeg(leg, q, opts, full) {
     stops: q.stops,
     airline: q.airline,
     flightNumber: q.flightNumber,
-    note: liveNote(q) + nonstopNote(q, full) + (cabinBags(opts) ? " · priced with 1 cabin bag" : ""),
+    cabin: q.cabin ?? opts.cabin,
+    ...(q.features?.length ? { features: q.features } : {}),
+    note: liveNote(q) + nonstopNote(q, full) + ((q.cabin ?? opts.cabin) > 1 ? ` · ${CABIN_NAMES[q.cabin ?? opts.cabin]} fare` : "") + (q.features?.length && (q.cabin ?? opts.cabin) > 1 ? ` · Google lists: ${q.features.join(", ")}` : "") + (cabinBags(opts) ? " · priced with 1 cabin bag" : ""),
     ...(q.departs && q.arrives ? { departs: q.departs, arrives: q.arrives } : {}),
     ...(q.bagNotes?.length ? { bagNotes: q.bagNotes } : {}),
   };
+}
+
+// A quote (and each real flight inside it) remembers which class it was priced in.
+function tagCabin(q, cabin) {
+  return { ...q, cabin, ...(Array.isArray(q.options) ? { options: q.options.map((o) => ({ ...o, cabin })) } : {}) };
+}
+
+// Two quotes for the same pair in different classes become one: every real flight from both, the cheapest as
+// the headline. (The app then picks among them by the traveller's rules.)
+function mergeQuotes(a, b) {
+  const all = [...quoteOptions(a), ...quoteOptions(b)];
+  const head = all.reduce((best, o) => (o.fare < best.fare ? o : best));
+  const { from, to, taxesIncluded } = head;
+  return { ...head, from, to, taxesIncluded, options: all.map(({ from: _f, to: _t, ...rest }) => rest) };
 }
 
 // The real flights we may choose among for one leg: the cheapest sensible one, plus a few
@@ -1008,7 +1041,11 @@ function chooseFlights(it, quoted, valuePerHour = 0, pref = {}) {
   const lists = idx.map((i) => {
     const options = quoteOptions(quoted.get(it.legs[i].id));
     // the long flight must be long enough (a flight with no stated length can't be checked, so it stays)
-    return it.legs[i].role === "main" && minFlight > 0 ? options.filter((o) => !Number.isFinite(o.minutes) || o.minutes >= minFlight) : options;
+    const main = it.legs[i].role === "main";
+    let kept = main && minFlight > 0 ? options.filter((o) => !Number.isFinite(o.minutes) || o.minutes >= minFlight) : options;
+    // a seat feature must be one Google itself lists for the flight; a flight it says nothing about is not confirmed
+    if (main && pref.seat === "lieflat") kept = kept.filter(hasLieFlat);
+    return kept;
   });
 
   const link = (a, b, prev, next) => {
@@ -1077,6 +1114,11 @@ function applyQuotes(it, byKey, opts, ctx) {
   if (!chosen) {
     // real flights exist, but either none connect in time (null) or none keep to your stop limit ("stops")
     const works = (relax) => !!chooseFlights(it, quoted, opts.valuePerHour, { ...opts, ...relax });
+    if (opts.seat) {
+      // is it the seat's doing? (the flights connect without it, but none is confirmed to have it)
+      if (!works({ seat: "", maxLayovers: Infinity, minFlightHours: 0 })) return null;
+      if (!works({ maxLayovers: Infinity, minFlightHours: 0 })) return "seat";
+    }
     // The minimum length is what the traveller is after, so when the two settings clash it is the stop limit
     // that gives way (flights of that length exist, they just have a stop).
     if (Number.isFinite(opts.maxLayovers) && works({ maxLayovers: Infinity })) return "stops";
@@ -1305,12 +1347,18 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
           live.calls++;
           try {
             // `group` lets the caller tune cost: only the main flight is worth gap-fill lookups
-            const rows = await deps.livePrices([...g.pairs.values()], g.date || ctx.date, { group: g.name, round: g.round, batch: g.batch, bags: cabinBags(opts), travellers: g.name === "post" ? opts.hopTravellers : opts.travellers, minFlightHours: g.name === "main" || g.name === "hubmain" ? opts.minFlightHours : 0 });
+            // One lookup per class asked for (a lie-flat seat prices business AND first), merged per pair.
+            let rows = [];
+            for (const cabin of opts.cabins) {
+              const part = await deps.livePrices([...g.pairs.values()], g.date || ctx.date, { group: g.name, round: g.round, batch: g.batch, bags: cabinBags(opts), travellers: g.name === "post" ? opts.hopTravellers : opts.travellers, minFlightHours: g.name === "main" || g.name === "hubmain" ? opts.minFlightHours : 0, cabin });
+              rows = rows.concat((part || []).map((r) => (r && Number.isFinite(r.fare) ? tagCabin(r, cabin) : r)));
+            }
             const got = new Set((rows || []).filter((r) => Number.isFinite(r?.fare)).map((r) => `${r.from}-${r.to}`));
             for (const p of g.pairs.values()) if (!got.has(`${p.from}-${p.to}`)) live.unpriced.push(`${p.from}>${p.to}`);
             for (const r of rows || []) {
               if (!Number.isFinite(r?.fare)) continue;
-              byKey.set(`${g.date}|${r.from}-${r.to}`, r);
+              const key = `${g.date}|${r.from}-${r.to}`;
+              byKey.set(key, byKey.has(key) ? mergeQuotes(byKey.get(key), r) : r);
               live.priced++;
               if (g.name === "main" || g.name === "hubmain") mainPriced++; // any real long-haul quote shows the provider is working
             }
@@ -1394,6 +1442,8 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
       // Kept aside: if NOTHING keeps to the stop limit, these (same real fares, stops allowed) are what we show.
       const relaxed = applyQuotes(it, byKey, { ...opts, maxLayovers: Infinity }, ctx);
       if (relaxed && relaxed !== "stops" && relaxed !== "length") live.relaxedByStops.push(relaxed);
+    } else if (next === "seat") {
+      live.droppedBySeat++;
     } else if (next === "length") {
       live.droppedByLength++;
       const main = it.legs.find((l) => l.kind === "flight" && l.role === "main");
@@ -1469,6 +1519,9 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
   const out = [];
   if (live.error && live.active) out.push(`Some live price lookups failed (${live.error}); routes that depend on them are shown as estimates.`);
   else if (live.error) out.push(`Live prices were unavailable (${live.error}) — showing estimates instead.`);
+  if (opts.seat && !live.active) out.unshift("A lie-flat seat needs live prices: Google's own flight details say which flights have one. The numbers shown are economy estimates.");
+  else if (opts.cabin > 1 && !live.active) out.unshift(`${CABIN_NAMES[opts.cabin]} fares need live prices. The numbers shown are economy estimates, not ${CABIN_NAMES[opts.cabin].toLowerCase()} prices.`);
+  if (opts.seat && live.droppedBySeat) out.push(`${live.droppedBySeat} route${live.droppedBySeat > 1 ? "s were" : " was"} left out because Google doesn't list a lie-flat seat on any of ${live.droppedBySeat > 1 ? "their" : "its"} flights (business and first were both checked).`);
   const limit = opts.maxLayovers === 0 ? "no layovers" : `${opts.maxLayovers} layover${opts.maxLayovers > 1 ? "s" : ""}`;
   if (live.relaxed) {
     const longEnough = opts.minFlightHours > 0 ? ` and at least ${opts.minFlightHours} hours long` : "";
