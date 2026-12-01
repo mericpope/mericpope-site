@@ -11,6 +11,8 @@
 // Every suggestion is { label, sub, kind, lat, lon, cc } and is self-contained:
 // picking one needs no second lookup.
 
+import { regionFor, suggestContinents } from "./regions.js";
+
 const PHOTON = "https://photon.komoot.io/api/";
 const KIND_LABEL = { air: "Airport", rail: "Train station", bus: "Bus station", ferry: "Ferry terminal" };
 const COORDS = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$/;
@@ -80,15 +82,17 @@ export function photonToSuggestion(f) {
   // A state/country/county "centre" is never a sensible place to travel from.
   const broad = ["state", "country", "county"].includes(p.type) || ["state", "country", "county"].includes(p.osm_value);
   const ctx = norm([p.city, p.district, p.county, p.state, p.country, p.countrycode].filter(Boolean).join(" "));
+  const region = kind === "place" ? regionFor(p) : null; // "Europe", "Italy": any airport there, not one point
   return {
     broad,
     ctx,
     label: [main, ...place.slice(0, 2)].join(", "),
-    sub: kind === "air" ? "Airport (map)" : kind === "rail" ? "Station (map)" : placeType(p),
+    sub: region ? `Anywhere in ${region.name}` : kind === "air" ? "Airport (map)" : kind === "rail" ? "Station (map)" : placeType(p),
     kind,
     lat,
     lon,
     cc: p.countrycode ? p.countrycode.toUpperCase() : null,
+    ...(region ? { region } : {}),
   };
 }
 
@@ -131,8 +135,10 @@ export async function suggestRemote(query, { signal, fetchImpl = fetch } = {}) {
     s.hinted = matchesHint(s, hint);
     out.push(s);
   }
-  // stable sorts: matches for the hint first, then cities/places before big regions
-  out.sort((x, y) => Number(y.hinted) - Number(x.hinted) || Number(x.broad) - Number(y.broad));
+  // stable sorts: matches for the hint first, a country named exactly as typed ("Italy") next, then cities/places
+  // before big regions
+  const exactArea = (s) => Number(!!s.region && norm(s.label.split(",")[0]) === norm(main));
+  out.sort((x, y) => Number(y.hinted) - Number(x.hinted) || exactArea(y) - exactArea(x) || Number(x.broad) - Number(y.broad));
   const result = out.slice(0, 6);
   cache.set(key, result);
   return result;
@@ -166,6 +172,9 @@ export async function suggest(query, hubs, opts = {}) {
       remoteError = e.message;
     }
   }
-  const items = [...local.primary, ...remote, ...local.secondary].slice(0, 8);
+  // continents are known offline; the map service's own "Europe" point would only duplicate them
+  const continents = suggestContinents(splitQuery(query).main);
+  const taken = new Set(continents.map((c) => norm(c.label)));
+  const items = [...continents, ...local.primary, ...remote.filter((s) => !(s.region && taken.has(norm(s.label)))), ...local.secondary].slice(0, 8);
   return { items, remoteError };
 }

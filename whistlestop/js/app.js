@@ -39,7 +39,7 @@ const from2Box = attachCombobox(els.from2, { getSuggestions });
 let ptsState = loadPoints(localStorage);
 const ptsSettings = () => ({ balances: ptsState.balances, cpp: ptsState.cpp, defaultCpp: +els.cents.value || 1.2, sunk: ptsState.sunk });
 const ptsApplies = (query) => !(+query?.travellers > 1); // a points price is for one traveller
-const toPoint = (s) => ({ name: s.label, lat: s.lat, lon: s.lon, cc: s.cc });
+const toPoint = (s) => ({ name: s.label, lat: s.lat, lon: s.lon, cc: s.cc, ...(s.region ? { region: s.region } : {}) });
 
 let places = null; // { origin, destination } once resolved
 let view = null; // { res, query, items, filter, sort, showAll }
@@ -143,7 +143,9 @@ function updatePrefsUi() {
   els.stayWrap.hidden = !p.positioningEnd;
   // a stopover prices the long flight to ~30 gateway hubs, then the second flight from those with a real fare:
   // about 8 more searches (14 with a night)
-  const oneWay = (p.overnight ? 20 : 13) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0);
+  // a whole area (Europe, Italy) prices a bounded set of the most promising trips; no stopover is offered into it
+  const area = !!(toBox.place?.region || fromBox.place?.region);
+  const oneWay = area ? 8 : (p.overnight ? 20 : 13) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0);
   // people starting in different places: only offered for 2+ travellers, one way
   const many = +p.travellers >= 2;
   els.groupRow.hidden = !many;
@@ -1086,6 +1088,7 @@ for (const el of [els.value, els.layoverCost, els.sleepValue, els.sleepHours]) {
   });
 }
 els.form.addEventListener("change", saveForm);
+for (const el of [els.from, els.to]) el.addEventListener("place-selected", saveForm); // the search-count note depends on whether an area was picked
 
 els.cents.addEventListener("input", () => refreshPoints());
 document.querySelectorAll('input[name="rank"]').forEach((r) => r.addEventListener("change", () => refreshPoints()));

@@ -27,6 +27,7 @@
 // Pure ESM - runs in the browser and under `node --test`.
 import { groundLeg, groundMinutes, haversineKm, round2 } from "./geo.js";
 import { flightEstimate, linkEstimate, hotelEstimate } from "./pricing.js";
+import { cleanRegion } from "./regions.js";
 
 export const MODES = ["air", "rail", "bus", "ferry"];
 export const LOCAL_MINUTES = 90;
@@ -90,10 +91,18 @@ const dayOf = (clock) => String(clock).slice(0, 10);
 
 const clamp = (v, lo, hi, dflt) => (Number.isFinite(+v) && v !== "" && v !== null ? Math.min(hi, Math.max(lo, +v)) : dflt);
 
+// A place may stand for a whole area ("Europe", "Italy"): then it is any airport there, with no ground leg.
+function placeWithRegion(p) {
+  if (!p || !p.region) return p;
+  const { region, ...rest } = p;
+  const r = cleanRegion(region);
+  return r ? { ...rest, region: r } : rest;
+}
+
 export function normalize(input) {
   return {
-    origin: input.origin,
-    destination: input.destination,
+    origin: placeWithRegion(input.origin),
+    destination: placeWithRegion(input.destination),
     date: input.date || "",
     beforeHours: clamp(input.beforeHours, 0.25, 12, 3),
     afterHours: clamp(input.afterHours, 0.25, 12, 1.5),
@@ -160,8 +169,9 @@ function buildContext(data, opts) {
     // intercontinental gateways: the hubs worth repositioning TO
     gateways: airports.filter((a) => a.tier === 1 || a.longHaul),
     transitModes: ["rail", "bus", "ferry"].filter((m) => opts.modes.has(m)),
-    positioning: opts.positioning && opts.modes.has("air"),
-    positioningEnd: opts.positioningEnd && opts.modes.has("air"),
+    // (no short flight before or after an area: you can already land or leave from any airport in it)
+    positioning: opts.positioning && opts.modes.has("air") && !opts.origin?.region,
+    positioningEnd: opts.positioningEnd && opts.modes.has("air") && !opts.destination?.region && !opts.origin?.region,
     overnight: opts.overnight,
     freeStay: opts.freeStay,
     stopoverNear: opts.stopoverNear,
@@ -391,7 +401,42 @@ function transferLeg(a, b) {
 // All the ways to get from a point to an airport within `windowMin` minutes of
 // travelling: taxi; rides (up to MAX_RIDES) with changes; and - the key idea - ONE
 // short flight to another hub.
+// The airports an area stands for: the major and regional ones in its countries (plus any named extras).
+function regionAirports(ctx, region) {
+  const ccs = new Set(region.ccs);
+  const extra = new Set(region.include || []);
+  return ctx.airports.filter((A) => A.tier <= 2 && (ccs.has(A.cc) || extra.has(A.code)));
+}
+
+// A region is reached at any of its airports, with nothing to travel on the ground and no hotel night.
+const regionChains = (region, ctx) => regionAirports(ctx, region).map((A) => makeChain([], A, "direct", ctx, Infinity));
+
+// Pricing every airport of a continent would cost a lot of live searches. Keep the ones that are plausible
+// against the airports on the other side - flights at least as long as the minimum (with slack, since our
+// flight-time model is rough), cheapest by our estimate first.
+const REGION_MAX_AIRPORTS = 16;
+const REGION_LIVE_TOP = 40; // trips priced live when an end of the trip is an area
+function trimRegion(chains, others, regionIsDestination, opts, ctx) {
+  const minMinutes = (opts.minFlightHours || 0) * 60 * 0.85;
+  const scored = [];
+  for (const c of chains) {
+    let cheapest = null;
+    for (const o of others) {
+      if (o.end.id === c.end.id) continue;
+      const est = regionIsDestination ? estimate(ctx, o.end, c.end) : estimate(ctx, c.end, o.end);
+      if (!est || est.minutes < minMinutes) continue;
+      if (cheapest === null || est.fare < cheapest) cheapest = est.fare;
+    }
+    if (cheapest !== null) scored.push({ c, fare: cheapest });
+  }
+  // The major gateways (tier 1: London, Dublin, Paris...) first - they are where the real long-haul fares
+  // are, and the nearest small airports (say the Azores) would otherwise crowd them out on estimated price.
+  // A small country with few gateways fills the rest from its regional airports.
+  return scored.sort((a, b) => a.c.end.tier - b.c.end.tier || a.fare - b.fare).slice(0, REGION_MAX_AIRPORTS).map((x) => x.c);
+}
+
 function chainsToAirports(point, windowMin, noHotelMin, ctx, allowHop, hopMin = 0) {
+  if (point.region) return regionChains(point.region, ctx);
   const best = new Map();
   const groundCache = new Map();
   const ground = (from, to) => {
@@ -673,8 +718,10 @@ export async function search(rawInput, data, deps = {}) {
     // A stopover brings its own allowance for the second flight: at the END of an outbound trip,
     // at the START of a return trip (see returnLeg).
     const stopMin = opts.stopoverHours * 60;
-    const pres = chainsToAirports(origin, preWindow, beforeMin, ctx, ctx.positioning, opts.stopoverSide === "start" ? stopMin : 0);
-    const posts = chainsToAirports(destination, postWindow, afterMin, ctx, ctx.positioningEnd, opts.stopoverSide === "start" ? 0 : stopMin);
+    let pres = chainsToAirports(origin, preWindow, beforeMin, ctx, ctx.positioning && !origin.region, opts.stopoverSide === "start" ? stopMin : 0);
+    let posts = chainsToAirports(destination, postWindow, afterMin, ctx, ctx.positioningEnd && !destination.region, opts.stopoverSide === "start" ? 0 : stopMin);
+    if (destination.region) posts = trimRegion(posts, pres, true, opts, ctx);
+    if (origin.region) pres = trimRegion(pres, posts, false, opts, ctx);
     for (const pre of pres) {
       for (const post of posts) {
         if (pre.end.id === post.end.id) continue;
@@ -685,7 +732,7 @@ export async function search(rawInput, data, deps = {}) {
     }
   }
 
-  for (const mode of ctx.transitModes) {
+  for (const mode of origin.region || destination.region ? [] : ctx.transitModes) { // a region is reached by air only
     const pres = chainsToStations(origin, mode, preWindow, beforeMin, ctx);
     const posts = chainsToStations(destination, mode, postWindow, afterMin, ctx);
     for (const link of data.links) {
@@ -755,7 +802,7 @@ export async function search(rawInput, data, deps = {}) {
   // Nothing found: don't just say so - find the smallest change that makes a
   // route appear (probing wider windows with the same estimate model).
   let hint = null;
-  if (!best && !deps._probe) {
+  if (!best && !deps._probe && !origin.region && !destination.region) {
     hint = await findHint(rawInput, data, opts);
     if (hint) {
       // a concrete suggestion replaces the generic "none are linked" sentence
@@ -1119,8 +1166,12 @@ function partyScale(it, opts) {
 }
 
 async function refineFlights(itineraries, opts, ctx, deps, live) {
-  const cov = COVERAGE[opts.breadth] || COVERAGE.all;
-  const K = deps.liveTopK ?? cov.plain;
+  // An area (Europe, Italy) has dozens of airports: price a bounded number of the most promising trips, not all,
+  // and keep the sweeps of short side-trips narrow too (each hub looked at is another paid search).
+  const regionSearch = !!(opts.origin?.region || opts.destination?.region);
+  const fullCov = COVERAGE[opts.breadth] || COVERAGE.all;
+  const cov = regionSearch ? { ...fullCov, hubs: Math.min(fullCov.hubs, 8), hopHubs: Math.min(fullCov.hopHubs, 4), hopStarts: Math.min(fullCov.hopStarts, 3) } : fullCov;
+  const K = deps.liveTopK ?? (regionSearch ? REGION_LIVE_TOP : cov.plain);
   const air = itineraries.filter((i) => i.mode === "air").sort((x, y) => x.score - y.score);
   const groups = new Map(); // `${role}@${day}#${round}` -> group
   // With `spill`, a full group overflows into another request (8 airports per search) - used for
@@ -1164,7 +1215,20 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
 
   // 2. Plain trips (a taxi/train to one airport, one flight), best-estimate first.
   //    Small airports often have no service on a route, so they get at most 2 slots.
-  const candidates = dedupe(air);
+  let candidates = dedupe(air);
+  if (regionSearch) {
+    // every airport of the area gets looked at once (its best way there) before any gets a second look
+    const areaEnd = (it) => (opts.destination?.region ? it.landing : it.jumpOff);
+    const seenEnds = new Set();
+    const firstLook = [];
+    const secondLook = [];
+    for (const it of candidates) {
+      const id = areaEnd(it).id;
+      if (seenEnds.has(id)) secondLook.push(it);
+      else { seenEnds.add(id); firstLook.push(it); }
+    }
+    candidates = [...firstLook, ...secondLook];
+  }
   const isSmall = (it) => [it.jumpOff, it.landing, it.pre.pos?.from, it.post.pos?.from].some((h) => h && h.tier === 3);
   let smallPairs = 0;
   const smallAirports = new Set();
@@ -1394,6 +1458,7 @@ async function refineHotels(itineraries, opts, ctx, deps, live) {
 
 // ---- diagnostics + selection ------------------------------------------------------------------------
 function countHubs(point, windowMin, opts, ctx) {
+  if (point.region) return regionAirports(ctx, point.region).length;
   const wanted = new Set(opts.modes);
   return ctx.hubs.filter(
     (h) => wanted.has(h.type) && (groundLeg(point, h, { ownCar: ctx.ownCar }).minutes <= windowMin || (h.type === "air" && h.tier <= 2 && haversineKm(point, h) <= METRO_KM))
