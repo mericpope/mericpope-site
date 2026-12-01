@@ -242,6 +242,15 @@ button.primary:hover:not(:disabled) { filter: brightness(1.07); }
 .rh-nodetext { text-align: center; font-size: 0.8rem; color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rh-nodetext b { display: block; font-size: 0.88rem; color: var(--ink); font-weight: 600; }
 .rh-nodetext .gap { color: var(--warn-ink); }
+.rh-seg.fly.night .rh-line { background: var(--brand-ink); height: 4px; }
+.rh-seglabel .zz, .fs-dur .zz { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; background: var(--brand-soft); color: var(--brand-ink); border-radius: 999px; padding: 1px 7px; }
+.rh-segtext .same { font-weight: 500; color: var(--muted); font-size: 0.75rem; }
+.fsegs { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line, #e3e8e6); display: flex; flex-direction: column; gap: 8px; font-size: 0.88rem; }
+.fs-main { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.fs-route { color: var(--muted); font-variant-numeric: tabular-nums; }
+.fs-dur { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fs-wait { display: flex; align-items: center; gap: 6px; margin: 6px 0 0 12px; padding-left: 10px; border-left: 2px dashed var(--warn-ink); color: var(--warn-ink); font-size: 0.82rem; }
+.fs-wait .ico { width: 14px; height: 14px; stroke-width: 2; }
 .rh-segtext { text-align: center; font-size: 0.8rem; color: var(--muted); margin-top: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rh-segtext b { display: block; color: var(--ink); font-weight: 600; }
 /* route list (phones) */

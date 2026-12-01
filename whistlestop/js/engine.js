@@ -74,8 +74,22 @@ export function nightMinutes(departs, minutes) {
   return Math.round(total);
 }
 
-// Does this flight let you sleep through the night? (needs real clock times, so estimates never qualify)
-const sleepsIn = (f, opts) => !!opts.sleepValue && nightMinutes(f?.departs, f?.minutes) >= opts.sleepHours * 60;
+// The real single flights inside a ticket. A connection is several flights ("segments"), and what counts for a
+// long flight or a night's sleep is ONE of them, never the whole journey (7h + 3h is not a 10-hour flight). A
+// ticket with stops but no per-flight detail (an older price proxy) gives none: it cannot be confirmed.
+export function singleFlights(f) {
+  if (Array.isArray(f?.segments) && f.segments.length) return f.segments;
+  return f && f.stops > 0 ? [] : f ? [f] : [];
+}
+// Length of the longest single flight, in minutes (0 when it can't be told).
+export function longestFlightMinutes(f) {
+  return singleFlights(f).reduce((m, s) => (Number.isFinite(s.minutes) ? Math.max(m, s.minutes) : m), 0);
+}
+// Night hours of the best single flight (the one you would sleep on), in minutes.
+const bestNightMinutes = (f) => singleFlights(f).reduce((m, s) => Math.max(m, nightMinutes(s.departs, s.minutes)), 0);
+
+// Does one flight let you sleep through the night? (needs real clock times, so estimates never qualify)
+const sleepsIn = (f, opts) => !!opts.sleepValue && bestNightMinutes(f) >= opts.sleepHours * 60;
 
 // Layovers in a trip: stops inside each flight, plus every flight you change onto. A stopover you asked for
 // (the second flight of a stopover search) is a chosen stop, not a layover. Flights with no stop count
@@ -651,7 +665,7 @@ function finish(itin, opts) {
   itin.layoverDetail = lay;
   const sleeper = flights.find((f) => sleepsIn(f, opts));
   itin.sleepsOnPlane = !!sleeper;
-  itin.nightFlyingMinutes = sleeper ? nightMinutes(sleeper.departs, sleeper.minutes) : 0;
+  itin.nightFlyingMinutes = sleeper ? bestNightMinutes(sleeper) : 0;
   const penalty = lay.layovers * (opts.layoverPenalty || 0) - (sleeper ? opts.sleepValue : 0);
   itin.scoreCash = round2(itin.totalCost + timeCost + penalty);
   itin.score = itin.scoreCash;
@@ -777,7 +791,7 @@ export async function search(rawInput, data, deps = {}) {
   if (opts.minFlightHours > 0) {
     const longEnough = (i) => {
       const m = i.legs.find((l) => l.kind === "flight" && l.role === "main");
-      return !m || m.source === "live" || m.minutes >= opts.minFlightHours * 60;
+      return !m || m.source === "live" || longestFlightMinutes(m) >= opts.minFlightHours * 60;
     };
     const within = itineraries.filter(longEnough);
     live.droppedByLength += itineraries.length - within.length;
@@ -999,6 +1013,7 @@ function liveFlightLeg(leg, q, opts, full) {
     flightNumber: q.flightNumber,
     cabin: q.cabin ?? opts.cabin,
     ...(q.features?.length ? { features: q.features } : {}),
+    ...(q.segments?.length ? { segments: q.segments } : {}),
     note: liveNote(q) + nonstopNote(q, full) + ((q.cabin ?? opts.cabin) > 1 ? ` · ${CABIN_NAMES[q.cabin ?? opts.cabin]} fare` : "") + (q.features?.length && (q.cabin ?? opts.cabin) > 1 ? ` · Google lists: ${q.features.join(", ")}` : "") + (cabinBags(opts) ? " · priced with 1 cabin bag" : ""),
     ...(q.departs && q.arrives ? { departs: q.departs, arrives: q.arrives } : {}),
     ...(q.bagNotes?.length ? { bagNotes: q.bagNotes } : {}),
@@ -1040,9 +1055,10 @@ function chooseFlights(it, quoted, valuePerHour = 0, pref = {}) {
   const minFlight = (pref.minFlightHours || 0) * 60;
   const lists = idx.map((i) => {
     const options = quoteOptions(quoted.get(it.legs[i].id));
-    // the long flight must be long enough (a flight with no stated length can't be checked, so it stays)
+    // ONE flight of the long journey must be long enough (a journey with no stated length can't be checked, so it
+    // stays; a connection counts by its longest single flight, not by the sum of its flights)
     const main = it.legs[i].role === "main";
-    let kept = main && minFlight > 0 ? options.filter((o) => !Number.isFinite(o.minutes) || o.minutes >= minFlight) : options;
+    let kept = main && minFlight > 0 ? options.filter((o) => !Number.isFinite(o.minutes) || longestFlightMinutes(o) >= minFlight) : options;
     // a seat feature must be one Google itself lists for the flight; a flight it says nothing about is not confirmed
     if (main && pref.seat === "lieflat") kept = kept.filter(hasLieFlat);
     return kept;
@@ -1448,7 +1464,7 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
       live.droppedByLength++;
       const main = it.legs.find((l) => l.kind === "flight" && l.role === "main");
       const q = main && byKey.get(`${main.date || ""}|${main.fromCode}-${main.toCode}`);
-      for (const o of q ? quoteOptions(q) : []) if (Number.isFinite(o.minutes)) live.longestMainMinutes = Math.max(live.longestMainMinutes || 0, o.minutes);
+      for (const o of q ? quoteOptions(q) : []) if (Number.isFinite(o.minutes)) live.longestMainMinutes = Math.max(live.longestMainMinutes || 0, longestFlightMinutes(o));
     } else if (next) kept.push(next);
     else {
       live.rejectedByTimetable++;
@@ -1524,15 +1540,15 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
   if (opts.seat && live.droppedBySeat) out.push(`${live.droppedBySeat} route${live.droppedBySeat > 1 ? "s were" : " was"} left out because Google doesn't list a lie-flat seat on any of ${live.droppedBySeat > 1 ? "their" : "its"} flights (business and first were both checked).`);
   const limit = opts.maxLayovers === 0 ? "no layovers" : `${opts.maxLayovers} layover${opts.maxLayovers > 1 ? "s" : ""}`;
   if (live.relaxed) {
-    const longEnough = opts.minFlightHours > 0 ? ` and at least ${opts.minFlightHours} hours long` : "";
+    const longEnough = opts.minFlightHours > 0 ? ` and with a single flight of at least ${opts.minFlightHours} hours` : "";
     out.unshift(`No flight is both within your stop limit (${limit})${longEnough}, so these are the real flights that meet your other settings, with the stops you ruled out.`);
     if (opts.minFlightHours > 0 && !opts.positioningEnd) out.splice(1, 0, `For a nonstop flight that long, switch on "Check a stopover" to fly into another city first and then on to your destination.`);
   } else if (live.droppedByStops) {
     out.push(`${live.droppedByStops} route${live.droppedByStops > 1 ? "s were" : " was"} left out because ${live.droppedByStops > 1 ? "they have" : "it has"} more than ${limit} (your stop limit).`);
   }
   if (live.droppedByLength) {
-    const longest = live.longestMainMinutes ? ` The longest real flight found takes ${hoursMinutes(live.longestMainMinutes)}.` : "";
-    out.push(`${live.droppedByLength} route${live.droppedByLength > 1 ? "s were" : " was"} left out because the long flight is shorter than your ${opts.minFlightHours}-hour minimum.${longest}`);
+    const longest = live.longestMainMinutes ? ` The longest single flight found takes ${hoursMinutes(live.longestMainMinutes)}.` : "";
+    out.push(`${live.droppedByLength} route${live.droppedByLength > 1 ? "s were" : " was"} left out because no single flight in ${live.droppedByLength > 1 ? "them" : "it"} reaches your ${opts.minFlightHours}-hour minimum (connecting flights are not added together).${longest}`);
     if (!opts.positioningEnd) out.push(`To get a longer flight into another city and then on to your destination, switch on "Check a stopover".`);
   }
   if (live.rejectedByTimetable) out.push(`${live.rejectedByTimetable} route${live.rejectedByTimetable > 1 ? "s were" : " was"} dropped because the real flight times don't connect (for example, the short flight lands after the long one has left).`);

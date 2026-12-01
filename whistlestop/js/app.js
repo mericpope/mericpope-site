@@ -1,4 +1,4 @@
-import { search, searchRoundTrip, returnLeg } from "./engine.js";
+import { search, searchRoundTrip, returnLeg, nightMinutes } from "./engine.js";
 import { planGroup } from "./group.js";
 import { PROGRAMS, loadPoints, savePoints, addAward, removeAward, setBalance, removeBalance, awardsForLeg, legDate, pointsOptions, pointsRank, describeOption } from "./points.js";
 import { airlineCodeOf, airlineName, programsFor, ASOF } from "./partners.js";
@@ -365,8 +365,34 @@ function segName(s) {
 }
 const placeLabel = (n) => { const m = /\(([A-Z]{3})\)/.exec(n || ""); const t = m ? m[1] : String(n || "").split(",")[0].trim(); return t.length > 12 ? `${t.slice(0, 11)}…` : t; };
 
+// A ticket with connections is drawn as its separate flights: each with its own length and number, and the wait
+// at the airport between them. (A journey is never shown as one long line.)
+function expandFlights(segs) {
+  return segs.flatMap((s) => {
+    const parts = s.type === "flight" && s.leg.segments?.length > 1 ? s.leg.segments : null;
+    if (!parts) return [s];
+    return parts.map((p, k) => ({ ...s, part: { ...p, k, n: parts.length }, minutes: p.minutes ?? Math.round(s.minutes / parts.length), cost: k === 0 ? s.cost : 0, ticketNext: k > 0 }));
+  });
+}
+const segFrom = (s) => s.part?.from || s.leg.fromCode;
+const segTo = (s) => s.part?.to || s.leg.toCode;
+const segNumber = (s) => s.part?.flightNumber ?? s.leg.flightNumber;
+const segArrives = (s) => s.part?.arrives ?? s.leg.arrives;
+const segDeparts = (s) => s.part?.departs ?? s.leg.departs;
+const segAirline = (s) => s.part?.airline ?? s.leg.airline;
+
 function routeGraphHtml(it) {
-  const segs = segmentsOf(it);
+  const segs = expandFlights(segmentsOf(it));
+  // the single flight you would sleep on is marked
+  let sleeper = null;
+  if (it.sleepsOnPlane) {
+    let best = 0;
+    for (const s of segs) {
+      if (s.type !== "flight" || !(s.part || !(s.leg.stops > 0))) continue;
+      const n = nightMinutes(segDeparts(s), s.minutes);
+      if (n > best) { best = n; sleeper = s; }
+    }
+  }
   const t = it.times || {};
   const connect = it.separateTickets ? waitBetweenFlights(it) : 0;
   // nodes
@@ -375,39 +401,43 @@ function routeGraphHtml(it) {
     const next = segs[i + 1];
     let label;
     let sub = "";
+    let layover = false;
     if (i === segs.length - 1) {
       label = shortName(view.query.destination);
       sub = t.arriveAt ? timeOf(t.arriveAt) : "";
     } else if (s.type === "flight") {
-      label = s.leg.toCode;
-      sub = s.leg.arrives ? timeOf(s.leg.arrives) : "";
-      if (next?.type === "flight" && connect) sub = `<span class="gap">${dur(connect)}</span>`;
+      label = segTo(s);
+      sub = segArrives(s) ? timeOf(segArrives(s)) : "";
+      if (s.part && s.part.k < s.part.n - 1 && s.part.layoverMinutes) { sub = `<span class="gap">${dur(s.part.layoverMinutes)}<br>layover</span>`; layover = true; }
+      else if (next?.type === "flight" && !next.ticketNext && connect) sub = `<span class="gap">${dur(connect)}</span>`;
     } else if (next?.type === "flight") {
-      label = next.leg.fromCode;
-      sub = next.leg.departs ? timeOf(next.leg.departs) : "";
+      label = segFrom(next);
+      sub = segDeparts(next) ? timeOf(segDeparts(next)) : "";
     } else {
       label = nodes[nodes.length - 1].label;
     }
-    nodes.push({ label, sub });
+    nodes.push({ label, sub, layover });
   });
   const weights = segs.map((s) => (s.type === "flight" ? Math.min(4, Math.max(1.2, s.minutes / 100)) : s.type === "hotel" ? 1 : 1.1));
-  const cols = ["64px", ...weights.flatMap((w) => [`minmax(0, ${w}fr)`, "64px"])].join(" ");
+  const cols = ["64px", ...weights.flatMap((w, i) => [`minmax(0, ${w}fr)`, nodes[i + 1].layover ? "88px" : "64px"])].join(" ");
   const nodeCell = (i) => `<div class="rh-node"><span class="rh-dot${i === nodes.length - 1 ? " end" : ""}"></span></div>`;
   let row1 = nodeCell(0);
   segs.forEach((s, i) => {
-    row1 += `<div class="rh-seg${s.type === "flight" ? " fly" : ""}"><div class="rh-seglabel">${segIcon(s)}${s.type === "hotel" ? "1 night" : dur(s.minutes)}</div><div class="rh-line"></div></div>${nodeCell(i + 1)}`;
+    row1 += `<div class="rh-seg${s.type === "flight" ? " fly" : ""}${s === sleeper ? " night" : ""}"><div class="rh-seglabel">${segIcon(s)}${s.type === "hotel" ? "1 night" : dur(s.minutes)}${s === sleeper ? ' <span class="zz">sleep</span>' : ""}</div><div class="rh-line"></div></div>${nodeCell(i + 1)}`;
   });
   const nodeText = (n) => `<div class="rh-nodetext"><b>${esc(n.label)}</b>${n.sub || "&nbsp;"}</div>`;
   let row2 = nodeText(nodes[0]);
   segs.forEach((s, i) => {
-    const price = s.cost > 0 ? (s.live || s.type === "flight" && s.leg.source === "live" ? money(s.cost) : `~${money(s.cost)}`) : "";
-    row2 += `<div class="rh-segtext"><b>${price || "&nbsp;"}</b>${s.type === "flight" ? esc(s.leg.flightNumber || s.leg.airline || "") : "&nbsp;"}</div>${nodeText(nodes[i + 1])}`;
+    const price = s.cost > 0 ? (s.live || s.type === "flight" && s.leg.source === "live" ? money(s.cost) : `~${money(s.cost)}`) : s.ticketNext ? '<span class="same">same ticket</span>' : "";
+    row2 += `<div class="rh-segtext"><b>${price || "&nbsp;"}</b>${s.type === "flight" ? esc(segNumber(s) || segAirline(s) || "") : "&nbsp;"}</div>${nodeText(nodes[i + 1])}`;
   });
-  const compact = segs.length > 6;
+  const compact = segs.length > 7;
   const list = segs.map((s) => {
     const price = s.cost > 0 ? (s.type === "flight" ? amt(s.leg) : `~${money(s.cost)}`) : "";
-    const text = s.type === "flight" ? `${esc(segName(s))} · ${esc(s.leg.fromCode)} → ${esc(s.leg.toCode)}` : s.type === "hotel" ? `Hotel night · ${esc(placeLabel(s.leg.from))}` : `${esc(segName(s))} · ${dur(s.minutes)}`;
-    return `<li><span class="rvi${s.type === "flight" ? " fly" : ""}">${segIcon(s)}</span><span class="rvt${s.type === "flight" ? " fly" : ""}">${text}</span><span class="rvp">${price}</span></li>`;
+    const flightName = s.type === "flight" ? [segAirline(s), segNumber(s)].filter(Boolean).join(" ") || "Flight" : "";
+    const text = s.type === "flight" ? `${esc(s.part ? flightName : segName(s))} · ${esc(segFrom(s))} → ${esc(segTo(s))}${s.part ? ` · ${dur(s.minutes)}` : ""}${s === sleeper ? " · sleep" : ""}` : s.type === "hotel" ? `Hotel night · ${esc(placeLabel(s.leg.from))}` : `${esc(segName(s))} · ${dur(s.minutes)}`;
+    const wait = s.part && s.part.k < s.part.n - 1 && s.part.layoverMinutes ? `<li><span class="rvi">${I.clock}</span><span class="rvt">Layover in ${esc(segTo(s))} · ${dur(s.part.layoverMinutes)}</span><span class="rvp"></span></li>` : "";
+    return `<li><span class="rvi${s.type === "flight" ? " fly" : ""}">${segIcon(s)}</span><span class="rvt${s.type === "flight" ? " fly" : ""}">${text}</span><span class="rvp">${price}</span></li>${wait}`;
   }).join("");
   return { graph: `<div class="route-h" style="grid-template-columns: ${cols}" role="img" aria-label="Route: ${esc(nodes.map((n) => n.label).join(" to "))}">${row1}${row2}</div><ul class="route-v">${list}</ul>`, compact };
 }
@@ -680,11 +710,20 @@ function tripHtml(it, res, query) {
     const arrive = l.arrives ? timeOf(l.arrives) : "";
     const place = (code, city) => `${esc(city || "")} <b>${esc(code)}</b>`;
     const bag = l.bagNotes?.length ? l.bagNotes.join("; ") : "";
+    // each flight of a connection on its own line, with the wait between them
+    const parts = l.segments?.length > 1 ? l.segments : null;
+    const nightOf = (p) => nightMinutes(p.departs, p.minutes);
+    const bestNight = parts ? Math.max(...parts.map(nightOf)) : 0;
+    const partsHtml = parts ? `<ol class="fsegs">${parts.map((p, k) => {
+      const night = it.sleepsOnPlane && bestNight > 0 && nightOf(p) === bestNight;
+      return `<li><div class="fs-main"><b>${esc([p.airline, p.flightNumber].filter(Boolean).join(" ") || "Flight")}</b> <span class="fs-route">${esc(p.from || "")} ${p.departs ? esc(timeOf(p.departs)) : ""} → ${esc(p.to || "")} ${p.arrives ? esc(timeOf(p.arrives)) : ""}</span><span class="fs-dur">${Number.isFinite(p.minutes) ? dur(p.minutes) : ""}${night ? ' <span class="zz">sleep</span>' : ""}</span></div>${p.layoverMinutes ? `<div class="fs-wait">${I.clock}${dur(p.layoverMinutes)} layover in ${esc(p.to || "")}</div>` : ""}</li>`;
+    }).join("")}</ol>` : "";
     return `<div class="tli">${railHtml({ dot: "fly", line: i === last ? "none" : "fly" })}<div class="tlbody"><article class="fcard">
       <div class="fh"><div class="who">${b.ticket ? `<span class="tk">Ticket ${b.ticket}</span>` : ""}<span class="fn">${esc(who)}</span></div><div class="fp"><b>${amt(l)}</b>${badge(l.source)}</div></div>
       <div class="ft"><div><div class="tm">${esc(depart || "—")}</div><div class="pl">${place(l.fromCode, l.fromCity)}</div></div>
-        <div class="mid"><span>${dur(l.minutes)}</span><i></i></div>
+        <div class="mid"><span>${dur(l.minutes)}${parts ? " in all" : ""}</span><i></i></div>
         <div class="right"><div class="tm">${esc(arrive || "—")}</div><div class="pl">${place(l.toCode, l.toCity)}</div></div></div>
+      ${partsHtml}
       <div class="ff"><span class="bag">${bag ? `${I.bag}${esc(bag)}` : l.date ? esc(dayLabel(l.date)) : ""}</span>${link ? `<a href="${esc(link.href)}" target="_blank" rel="noopener noreferrer">${esc(link.text)} ${I.ext}</a>` : ""}</div>
     </article>${pointsPanel(l, query)}</div></div>`;
   }).join("");
