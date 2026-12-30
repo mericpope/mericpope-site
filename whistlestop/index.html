@@ -204,7 +204,13 @@
         <label class="switchrow"><span><b>I can stay overnight</b></span><input id="overnight" type="checkbox" role="switch" /><i class="track"></i></label>
         <label class="switchrow"><span><b>Short flight at the start</b><small>London → Milan, then the long-haul</small></span><input id="positioning" type="checkbox" role="switch" checked /><i class="track"></i></label>
         <label class="switchrow"><span><b>I’ll drive to departure points</b></span><input id="owncar" type="checkbox" role="switch" /><i class="track"></i></label>
-        <label class="switchrow"><span><b>No taxi or lift across a border</b><small>Use a train or bus to cross. For when nobody can drive you over, or a rental car can’t be dropped in another country</small></span><input id="noroadborder" type="checkbox" role="switch" /><i class="track"></i></label>
+        <label class="fbox small"><span class="flabel">Crossing a border on the ground</span>
+          <select id="bordermode">
+            <option value="any">Any way: taxi, lift, train or bus</option>
+            <option value="transit">Train or bus only: no taxi or lift</option>
+            <option value="none">Don’t cross at all</option>
+          </select>
+          <small class="note">“Train or bus only” is for when nobody can drive you over, or a rental car can’t be dropped in another country. “Don’t cross at all” keeps every airport on your side of the border.</small></label>
       </fieldset>
 
       <fieldset class="group" id="pointsGroup">

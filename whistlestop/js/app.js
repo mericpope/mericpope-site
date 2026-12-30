@@ -16,7 +16,7 @@ const DEFAULT_LAYOVER_COST = 30; // dollars of annoyance per layover, until the 
 const weighted = (q) => +q.valuePerHour > 0 || +q.layoverPenalty > 0 || +q.sleepValue > 0;
 const els = {
   form: $("form"), from: $("from"), to: $("to"), date: $("date"), before: $("before"), after: $("after"),
-  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), noroadborder: $("noroadborder"),
+  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), bordermode: $("bordermode"),
   value: $("value"), cents: $("cents"),
   maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"),
   go: $("go"), status: $("status"), notice: $("notice"), results: $("results"), summary: $("summary"), recent: $("recent"),
@@ -121,7 +121,7 @@ document.addEventListener("click", (e) => {
 function prefState() {
   return {
     cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
-    owncar: els.owncar.checked, noroadborder: els.noroadborder.checked, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
+    owncar: els.owncar.checked, bordermode: els.bordermode.value, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
     maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
     groupSplit: radio("groupmode") === "split", from2: els.from2.value, name1: els.name1.value, name2: els.name2.value, hosts2: els.hosts2.checked,
@@ -140,7 +140,7 @@ function syncReturn() {
 
 function updatePrefsUi() {
   const p = prefState();
-  const n = [p.cabin !== "economy", p.bags !== "personal", p.overnight, !p.positioning, p.owncar, p.noroadborder, +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
+  const n = [p.cabin !== "economy", p.bags !== "personal", p.overnight, !p.positioning, p.owncar, p.bordermode !== "any", +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
   els.prefcount.textContent = n;
   els.prefcount.hidden = n === 0;
   els.stopoverWrap.hidden = !p.positioningEnd;
@@ -198,7 +198,7 @@ function restoreForm() {
     els.from2.value = s.from2 ?? ""; els.name1.value = s.name1 ?? ""; els.name2.value = s.name2 ?? ""; els.hosts2.checked = !!s.hosts2;
     if (s.from2Place && s.from2) from2Box.setPlace(s.from2Place);
     if (s.rdate && s.rdate >= els.date.value) els.rdate.value = s.rdate;
-    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; els.noroadborder.checked = !!s.noroadborder;
+    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; els.bordermode.value = ["transit", "none"].includes(s.bordermode) ? s.bordermode : s.noroadborder ? "transit" : "any";
     if ([...els.stopoverHours.options].some((o) => o.value === String(s.stopoverHours))) els.stopoverHours.value = String(s.stopoverHours);
     els.value.value = s.value ?? 0; els.cents.value = s.cents ?? 1.4;
     if ([...els.maxStops.options].some((o) => o.value === String(s.maxStops ?? ""))) els.maxStops.value = String(s.maxStops ?? "");
@@ -998,7 +998,7 @@ function queryFromForm() {
   return {
     origin: places.origin, destination: places.destination, freeStay: places.stay || null, travellers: +els.travellers.value || 1, date: els.date.value, returnDate: p.round ? els.rdate.value : "",
     beforeHours: els.before.value, afterHours: els.after.value, modes: modes(),
-    overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar, noRoadBorder: p.noroadborder,
+    overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar, borderMode: p.bordermode,
     valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags, cabin: p.cabin,
     maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minHours, sleepValue: p.sleepValue, sleepHours: p.sleepHours,
   };
@@ -1162,7 +1162,7 @@ $("apply-prefs").addEventListener("click", () => els.prefs.close());
 els.prefs.addEventListener("click", (e) => { if (e.target === els.prefs) els.prefs.close(); });
 $("reset-prefs").addEventListener("click", () => {
   setRadio("bags", "personal"); setRadio("rank", "cash"); setRadio("cabin", "economy");
-  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false; els.noroadborder.checked = false;
+  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false; els.bordermode.value = "any";
   els.value.value = 0; els.cents.value = 1.4;
   els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;
   saveForm();

@@ -153,7 +153,9 @@ export function normalize(input) {
     freeStay: input.freeStay && Number.isFinite(input.freeStay.lat) && Number.isFinite(input.freeStay.lon) ? { name: String(input.freeStay.name || "your place"), lat: input.freeStay.lat, lon: input.freeStay.lon } : null, // "start" on a return trip: the hop is the FIRST flight
     overnight: !!input.overnight,
     ownCar: !!input.ownCar,
-    noRoadBorder: !!input.noRoadBorder, // no taxi or lift across a border: use a train or bus
+    // borderMode: "any" | "transit" (no taxi or lift across a border: use a train or bus) | "none" (stay on this side of every border on the ground)
+    noRoadBorder: !!input.noRoadBorder || input.borderMode === "transit" || input.borderMode === "none",
+    noBorder: !!input.noBorder || input.borderMode === "none",
     valuePerHour: clamp(input.valuePerHour, 0, 500, 0),
     // How much extra flying hassle you accept. maxLayovers counts every stop in a flight plus every extra
     // flight you change to (a deliberate stopover is not a layover); blank = no limit. layoverPenalty is what
@@ -211,6 +213,7 @@ function buildContext(data, opts) {
     date: opts.date,
     ownCar: opts.ownCar,
     noRoadBorder: opts.noRoadBorder,
+    noBorder: opts.noBorder,
     value: opts.valuePerHour,
   };
 }
@@ -528,6 +531,7 @@ function chainsToAirports(point, windowMin, noHotelMin, ctx, allowHop, hopMin = 
         for (const L of labels) {
           for (const { other: H2, link } of ctx.adj.get(hubId) || []) {
             if (!allowed.has(link.mode)) continue;
+            if (ctx.noBorder && borderCrossing(H, H2)) continue;
             const ride = rideLeg(link, H, H2);
             const minutes = L.minutes + ride.minutes;
             if (minutes > windowMin) continue;
@@ -796,7 +800,7 @@ export async function search(rawInput, data, deps = {}) {
       for (const [S, S2] of [[a, b], [b, a]]) {
         const pre = pres.get(S.id);
         const post = posts.get(S2.id);
-        if (pre && post) itineraries.push(transitItinerary(link, S, S2, pre, post, opts, ctx));
+        if (pre && post && !(ctx.noBorder && borderCrossing(S, S2))) itineraries.push(transitItinerary(link, S, S2, pre, post, opts, ctx));
       }
     }
   }
