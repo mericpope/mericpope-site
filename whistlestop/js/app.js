@@ -315,7 +315,11 @@ function noticeHtml(res) {
       un.length ? `<p><b>No real fare came back for ${num(un.length)} airport pair${un.length > 1 ? "s" : ""}</b> that were asked about: ${esc(un.slice(0, 60).join(", "))}${un.length > 60 ? "…" : ""}.</p>` : "",
       dr.length ? `<p><b>Dropped because the real flight times don’t connect:</b> ${esc(dr.slice(0, 30).join(", "))}${dr.length > 30 ? "…" : ""}.</p>` : "",
     ].join("");
-    return `<details class="notice ok"><summary><b>Live prices.</b> ${num(lv.priced)} airport pairs checked in ${lv.calls} live request${lv.calls > 1 ? "s" : ""}${hotels}.</summary><p>Every flight shown is a real quote with its flight number.${dropped} Taxis, trains, buses, ferries and any hotel without a live rate are estimates (marked EST), because there is no real-time source for them.</p>${detail}</details>`;
+    // A search cut short (most often the daily limit on live searches) must not look like a complete one.
+    const early = lv.error
+      ? `<div class="notice alert"><b>This search stopped early, so these results are incomplete.</b> Only ${num(lv.priced)} airport pair${lv.priced === 1 ? "" : "s"} got a real price before it stopped (${esc(lv.error)}). ${/daily|limit|quota/i.test(lv.error) ? "This is the site’s daily limit on live searches, which resets at midnight UTC. Other airports may well have flights that aren’t shown." : "Searching again in a moment may find more."}</div>`
+      : "";
+    return early + `<details class="notice ok"><summary><b>Live prices.</b> ${num(lv.priced)} airport pairs checked in ${lv.calls} live request${lv.calls > 1 ? "s" : ""}${hotels}.</summary><p>Every flight shown is a real quote with its flight number.${dropped} Taxis, trains, buses, ferries and any hotel without a live rate are estimates (marked EST), because there is no real-time source for them.</p>${detail}</details>`;
   }
   const why = lv?.error
     ? `Live flight prices couldn’t be fetched right now (${esc(lv.error)}). This is most often the site’s daily limit on live searches being used up. It resets at midnight UTC.`
@@ -466,9 +470,11 @@ const sleepTag = (it) => (it.sleepsOnPlane ? `<span class="tag live" title="${Ma
 
 const borderTag = (it) => (it.borderCrossings?.length ? `<span class="tag warn" title="${esc(it.borderCrossings.map((b) => `${b.label} border${b.minutes ? `: about ${b.minutes} min at the border (included in the times); bring your passport` : ": bring your passport (the check is part of boarding)"}`).join("; "))}">Border crossing</span>` : "");
 
+const stretchTag = (it) => (it.stretched?.length ? `<span class="tag warn" title="${esc(it.stretched.map((x) => `The ${x.side} leg is ${dur(x.minutes)}, past your ${dur(x.limit)} limit. \"I can stay overnight\" allows up to double that when you sleep in a hotel on the way.`).join(" "))}">Over your ${it.stretched.map((x) => x.side).join(" and ")} limit</span>` : "");
+
 function tagsHtml(it) {
   const out = [];
-  out.push(stopTag(it), sleepTag(it), borderTag(it));
+  out.push(stopTag(it), sleepTag(it), borderTag(it), stretchTag(it));
   if (it.separateTickets) out.push(`<span class="tag warn">${it.flightCount} tickets</span>`);
   if (it.hotelNights) out.push(`<span class="tag">${I.bed}${it.hotelNights} night${it.hotelNights > 1 ? "s" : ""}</span>`);
   if (flightsOf(it).length && allLive(it)) out.push(`<span class="tag live">Live fares</span>`);

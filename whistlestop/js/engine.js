@@ -678,6 +678,12 @@ function finish(itin, opts) {
   itin.totalCost = round2(itin.legs.reduce((s, l) => s + l.cost, 0));
   itin.travelMinutes = itin.legs.reduce((s, l) => s + l.minutes, 0);
   itin.hotelNights = itin.legs.filter((l) => l.kind === "hotel").length;
+  // "I can stay overnight" doubles the start and finish limits when a hotel night is part of the trip. Say so
+  // on any trip that uses the extra, so a 4 h limit never quietly turns into a 7 h drive.
+  itin.stretched = [
+    itin.pre?.hotel && itin.pre.minutes > opts.beforeHours * 60 ? { side: "start", minutes: Math.round(itin.pre.minutes), limit: Math.round(opts.beforeHours * 60) } : null,
+    itin.post?.hotel && itin.post.minutes > opts.afterHours * 60 ? { side: "finish", minutes: Math.round(itin.post.minutes), limit: Math.round(opts.afterHours * 60) } : null,
+  ].filter(Boolean);
   itin.hasEstimate = itin.legs.some((l) => l.cost > 0 && l.source !== "live");
   itin.flightCount = flights.length;
   itin.separateTickets = flights.length > 1; // two flights = two tickets, no protection if one is late
@@ -1636,7 +1642,7 @@ function countHubs(point, windowMin, opts, ctx) {
 
 function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow, live) {
   const out = [];
-  if (live.error && live.active) out.push(`Some live price lookups failed (${live.error}); routes that depend on them are shown as estimates.`);
+  if (live.error && live.active) out.push(`The live search stopped early (${live.error}), so only ${live.priced} airport pair${live.priced === 1 ? "" : "s"} ${live.priced === 1 ? "was" : "were"} priced and some airports may be missing from these results.`);
   else if (live.error) out.push(`Live prices were unavailable (${live.error}), so showing estimates instead.`);
   if (opts.seat && !live.active) out.unshift("A lie-flat seat needs live prices: Google's own flight details say which flights have one. The numbers shown are economy estimates.");
   else if (opts.cabin > 1 && !live.active) out.unshift(`${CABIN_NAMES[opts.cabin]} fares need live prices. The numbers shown are economy estimates, not ${CABIN_NAMES[opts.cabin].toLowerCase()} prices.`);
