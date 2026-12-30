@@ -25,7 +25,7 @@
 // from your local hub.
 //
 // Pure ESM - runs in the browser and under `node --test`.
-import { groundLeg, groundMinutes, haversineKm, maxStraightKm, round2 } from "./geo.js";
+import { borderCrossing, groundLeg, groundMinutes, haversineKm, maxStraightKm, round2 } from "./geo.js";
 import { flightEstimate, linkEstimate, hotelEstimate } from "./pricing.js";
 import { cleanRegion } from "./regions.js";
 
@@ -153,6 +153,7 @@ export function normalize(input) {
     freeStay: input.freeStay && Number.isFinite(input.freeStay.lat) && Number.isFinite(input.freeStay.lon) ? { name: String(input.freeStay.name || "your place"), lat: input.freeStay.lat, lon: input.freeStay.lon } : null, // "start" on a return trip: the hop is the FIRST flight
     overnight: !!input.overnight,
     ownCar: !!input.ownCar,
+    noRoadBorder: !!input.noRoadBorder, // no taxi or lift across a border: use a train or bus
     valuePerHour: clamp(input.valuePerHour, 0, 500, 0),
     // How much extra flying hassle you accept. maxLayovers counts every stop in a flight plus every extra
     // flight you change to (a deliberate stopover is not a layover); blank = no limit. layoverPenalty is what
@@ -209,6 +210,7 @@ function buildContext(data, opts) {
     travellers: opts.travellers,
     date: opts.date,
     ownCar: opts.ownCar,
+    noRoadBorder: opts.noRoadBorder,
     value: opts.valuePerHour,
   };
 }
@@ -232,6 +234,7 @@ const reverseLeg = (l) => ({
 
 function rideLeg(link, from, to) {
   const est = linkEstimate(link, from, to);
+  const border = borderCrossing(from, to);
   return {
     kind: link.mode,
     label: link.name,
@@ -242,9 +245,10 @@ function rideLeg(link, from, to) {
     fromCity: from.city,
     toCity: to.city,
     km: est.km,
-    minutes: est.minutes,
+    minutes: est.minutes + (border && link.mode === "bus" ? border.minutes : 0), // a coach stops for everyone at the border; train and ferry schedules already include it
     cost: est.fare,
     source: est.source,
+    ...(border ? { border: link.mode === "bus" ? border : { ...border, minutes: 0 } } : {}),
   };
 }
 
@@ -412,7 +416,7 @@ function addLabel(map, hubId, label) {
 function nearbyHubs(ctx, hub) {
   ctx.nearCache ??= new Map();
   if (!ctx.nearCache.has(hub.id)) {
-    ctx.nearCache.set(hub.id, ctx.hubs.filter((h) => h.id === hub.id || haversineKm(hub, h) <= TRANSFER_KM));
+    ctx.nearCache.set(hub.id, ctx.hubs.filter((h) => h.id === hub.id || (haversineKm(hub, h) <= TRANSFER_KM && !borderCrossing(hub, h))));
   }
   return ctx.nearCache.get(hub.id);
 }
@@ -446,10 +450,17 @@ const regionChains = (region, ctx) => regionAirports(ctx, region).map((A) => mak
 // against the airports on the other side - flights at least as long as the minimum (with slack, since our
 // flight-time model is rough), cheapest by our estimate first.
 const REGION_MAX_AIRPORTS = 24;
-// The airports that carry most of the long-haul flights to and from North America. When only some of an area's
+// The airports that carry most of the long-haul flights, by region. When only some of an area's
 // airports can be priced, these go first: estimated fare alone would favour the ones nearest to the other side
-// (Iceland, the Azores) over Amsterdam or Frankfurt, which is where many of the real nonstops are.
-const MAJOR_ORDER = ["LHR", "CDG", "AMS", "FRA", "DUB", "MUC", "ZRH", "FCO", "MAD", "LIS", "BCN", "CPH", "BRU", "KEF", "MAN", "EDI", "ARN", "OSL", "VIE", "MXP", "ATH", "IST", "WAW", "HEL", "LGW", "GVA", "BER", "DUS", "SNN", "OPO"];
+// (Iceland, the Azores) over Amsterdam or Frankfurt, which is where many of the real nonstops are. Anywhere not
+// listed is ranked by tier and estimated fare, as before.
+const MAJOR_ORDER = ["LHR", "CDG", "AMS", "FRA", "DUB", "MUC", "ZRH", "FCO", "MAD", "LIS", "BCN", "CPH", "BRU", "KEF", "MAN", "EDI", "ARN", "OSL", "VIE", "MXP", "ATH", "IST", "WAW", "HEL", "LGW", "GVA", "BER", "DUS", "SNN", "OPO",
+  // North America
+  "JFK", "EWR", "ORD", "LAX", "ATL", "DFW", "YYZ", "IAD", "BOS", "SFO", "MIA", "SEA", "YVR", "DTW", "MSP", "IAH", "DEN", "PHL", "YUL", "MEX", "CLT", "LAS", "YYC",
+  // Asia, the Gulf and the Middle East
+  "DXB", "DOH", "AUH", "NRT", "HND", "ICN", "PEK", "PVG", "HKG", "SIN", "BKK", "DEL", "BOM", "KUL", "TPE", "MNL", "CGK", "CAN", "TLV",
+  // Latin America, Africa, Oceania
+  "GRU", "EZE", "BOG", "SCL", "LIM", "GIG", "PTY", "JNB", "CAI", "ADD", "NBO", "CMN", "LOS", "CPT", "SYD", "MEL", "AKL", "BNE", "PER"];
 const MAJOR_GATEWAYS = new Set(MAJOR_ORDER);
 const majorRank = (code) => { const i = MAJOR_ORDER.indexOf(code); return i < 0 ? 99 : i; };
 const REGION_LIVE_TOP = 40; // trips priced live when an end of the trip is an area
@@ -479,7 +490,7 @@ function chainsToAirports(point, windowMin, noHotelMin, ctx, allowHop, hopMin = 
   const groundCache = new Map();
   const ground = (from, to) => {
     const k = `${from.id || from.name}>${to.id}`;
-    if (!groundCache.has(k)) groundCache.set(k, groundLeg(from, to, { ownCar: ctx.ownCar }));
+    if (!groundCache.has(k)) groundCache.set(k, groundLeg(from, to, { ownCar: ctx.ownCar, noRoadBorder: ctx.noRoadBorder }));
     return groundCache.get(k);
   };
 
@@ -491,15 +502,17 @@ function chainsToAirports(point, windowMin, noHotelMin, ctx, allowHop, hopMin = 
   for (const A of airportsNear(ctx, point, Math.max(windowKm(windowMin), METRO_KM + 10))) {
     const g = ground(point, A);
     if (g.minutes <= windowMin) keepBest(best, makeChain([g], A, "direct", ctx, noHotelMin));
-    else if (isMetro(A)) keepBest(best, makeChain([g], A, "direct", ctx, Math.max(noHotelMin, g.minutes)));
+    else if (isMetro(A) && Number.isFinite(g.minutes)) keepBest(best, makeChain([g], A, "direct", ctx, Math.max(noHotelMin, g.minutes)));
   }
 
   // Via one or more rail/bus/ferry rides, with a change between each, then onward
   // to an airport (e.g. Cardiff -> train -> Paddington -> Heathrow Express -> LHR).
   // Breadth-first by number of rides, keeping only non-dominated (cost, minutes)
   // labels at each hub so the work stays small.
-  if (ctx.transitModes.length) {
-    const allowed = new Set(ctx.transitModes);
+  // Without taxis or lifts across a border, trains and buses are the way over, so they are on for the trip to the airport.
+  const accessModes = ctx.noRoadBorder ? [...new Set([...ctx.transitModes, "rail", "bus"])] : ctx.transitModes;
+  if (accessModes.length) {
+    const allowed = new Set(accessModes);
     let ready = new Map(); // hubId -> labels: standing at a hub, able to board
     for (const S of ctx.hubs) {
       if (!allowed.has(S.type)) continue;
@@ -619,7 +632,7 @@ function chainsToStations(point, mode, windowMin, noHotelMin, ctx) {
   const out = new Map();
   for (const S of ctx.hubs) {
     if (S.type !== mode) continue;
-    const g = groundLeg(point, S, { ownCar: ctx.ownCar });
+    const g = groundLeg(point, S, { ownCar: ctx.ownCar, noRoadBorder: ctx.noRoadBorder });
     if (g.minutes <= windowMin) out.set(S.id, makeChain([g], S, "direct", ctx, noHotelMin));
   }
   return out;
@@ -670,6 +683,8 @@ function finish(itin, opts) {
   const lay = layoversOf(flights, opts);
   itin.layovers = lay.layovers;
   itin.layoverDetail = lay;
+  // road legs that cross a border (passport control: time is already in the leg)
+  itin.borderCrossings = itin.legs.filter((l) => l.border).map((l) => ({ from: l.from, to: l.to, ...l.border }));
   const sleeper = flights.find((f) => sleepsIn(f, opts));
   itin.sleepsOnPlane = !!sleeper;
   itin.nightFlyingMinutes = sleeper ? bestNightMinutes(sleeper) : 0;
@@ -1611,7 +1626,7 @@ function countHubs(point, windowMin, opts, ctx) {
   if (point.region) return regionAirports(ctx, point.region).length;
   const wanted = new Set(opts.modes);
   return ctx.hubs.filter(
-    (h) => wanted.has(h.type) && (groundLeg(point, h, { ownCar: ctx.ownCar }).minutes <= windowMin || (h.type === "air" && h.tier <= 2 && haversineKm(point, h) <= METRO_KM))
+    (h) => wanted.has(h.type) && (groundLeg(point, h, { ownCar: ctx.ownCar, noRoadBorder: ctx.noRoadBorder }).minutes <= windowMin || (h.type === "air" && h.tier <= 2 && haversineKm(point, h) <= METRO_KM))
   ).length;
 }
 
@@ -1642,7 +1657,7 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
   const nearest = (point) =>
     ctx.hubs
       .filter((h) => opts.modes.has(h.type))
-      .map((h) => ({ h, m: groundLeg(point, h, { ownCar: ctx.ownCar }).minutes }))
+      .map((h) => ({ h, m: groundLeg(point, h, { ownCar: ctx.ownCar, noRoadBorder: ctx.noRoadBorder }).minutes }))
       .filter((x) => x.m <= 8 * 60) // beyond ~8h by road (about 800 km) it's just not this area
       .sort((x, y) => x.m - y.m)
       .slice(0, 3)

@@ -120,6 +120,22 @@ const CURATED = [
   S("bus", "CHB", "Chicago Union Station Bus", "Chicago", "US", 41.8785, -87.641),
   S("bus", "MKB", "Milwaukee Bus Station", "Milwaukee", "US", 43.0334, -87.9175),
 
+  // ---- Ontario and Detroit: VIA Rail's Toronto-London-Windsor line, coaches, and the Windsor-Detroit tunnel bus ----
+  S("rail", "TOR", "Toronto Union Station", "Toronto", "CA", 43.6453, -79.3806, 1),
+  S("rail", "OKV", "Oakville (VIA)", "Oakville", "CA", 43.454, -79.686),
+  S("rail", "ALD", "Aldershot (VIA)", "Burlington", "CA", 43.304, -79.85),
+  S("rail", "BRF", "Brantford (VIA)", "Brantford", "CA", 43.1389, -80.264),
+  S("rail", "WDK", "Woodstock (VIA)", "Woodstock", "CA", 43.129, -80.744),
+  S("rail", "ING", "Ingersoll (VIA)", "Ingersoll", "CA", 43.039, -80.886),
+  S("rail", "LDN", "London, Ontario (VIA)", "London", "CA", 42.983, -81.247),
+  S("rail", "GLC2", "Glencoe (VIA)", "Glencoe", "CA", 42.744, -81.711, 3),
+  S("rail", "CHT", "Chatham (VIA)", "Chatham", "CA", 42.405, -82.19),
+  S("rail", "WDR", "Windsor, Ontario (VIA)", "Windsor", "CA", 42.3095, -83.004),
+  S("bus", "TOB", "Toronto Union Station Bus Terminal", "Toronto", "CA", 43.6446, -79.381),
+  S("bus", "WDB", "Windsor Transit Terminal", "Windsor", "CA", 42.3156, -83.04),
+  S("bus", "DTU", "Detroit downtown (Washington Blvd)", "Detroit", "US", 42.3285, -83.0485),
+  S("bus", "DTB", "Detroit Bus Station", "Detroit", "US", 42.3256, -83.0585),
+
   // ---- Ferry terminals ----
   S("ferry", "DVR", "Dover Western Docks", "Dover", "GB", 51.1285, 1.333, 2),
   S("ferry", "CAL", "Calais Ferry Terminal", "Calais", "FR", 50.9709, 1.8631, 2),
@@ -247,6 +263,13 @@ export const LINKS = [
   ...corridor("bus", "bus", "FlixBus / Eurolines", ["LVC", "PBC", "BNB", "SLO"]),
   ...corridor("bus", "bus", "Intercity coach (Greyhound/Peter Pan/etc.)", ["BSB", "NYB", "PHB", "WSB"]),
   link("bus", "bus", "Intercity coach", "CHB", "MKB"),
+
+  // Ontario: VIA Rail Toronto - London - Windsor (about 4h15, four trains a day; not every train calls everywhere)
+  ...corridor("rail", "intercity", "VIA Rail", ["TOR", "OKV", "ALD", "BRF", "WDK", "ING", "LDN", "GLC2", "CHT", "WDR"]).map((l) => ({ ...l, speedKmh: 92 })),
+  // Toronto - Detroit coaches (FlixBus / Greyhound): roughly 7 hours before the border queue
+  link("bus", "bus", "FlixBus / Greyhound (Toronto - Detroit)", "TOB", "DTB", { speedKmh: 68 }),
+  // Windsor - Detroit tunnel bus (The Linq, since Oct 2025: $15 each way, passport needed)
+  link("bus", "bus", "The Linq tunnel bus (Windsor - Detroit)", "WDB", "DTU", { fare: 15, speedKmh: 20, checkin: 10 }),
 
   // Ferries
   link("ferry", "ferry", "Dover - Calais ferry", "DVR", "CAL", { checkin: 60 }),

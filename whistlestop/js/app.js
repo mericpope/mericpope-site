@@ -16,7 +16,7 @@ const DEFAULT_LAYOVER_COST = 30; // dollars of annoyance per layover, until the 
 const weighted = (q) => +q.valuePerHour > 0 || +q.layoverPenalty > 0 || +q.sleepValue > 0;
 const els = {
   form: $("form"), from: $("from"), to: $("to"), date: $("date"), before: $("before"), after: $("after"),
-  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"),
+  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), noroadborder: $("noroadborder"),
   value: $("value"), cents: $("cents"),
   maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"),
   go: $("go"), status: $("status"), notice: $("notice"), results: $("results"), summary: $("summary"), recent: $("recent"),
@@ -121,7 +121,7 @@ document.addEventListener("click", (e) => {
 function prefState() {
   return {
     cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
-    owncar: els.owncar.checked, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
+    owncar: els.owncar.checked, noroadborder: els.noroadborder.checked, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
     maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
     groupSplit: radio("groupmode") === "split", from2: els.from2.value, name1: els.name1.value, name2: els.name2.value, hosts2: els.hosts2.checked,
@@ -140,7 +140,7 @@ function syncReturn() {
 
 function updatePrefsUi() {
   const p = prefState();
-  const n = [p.cabin !== "economy", p.bags !== "personal", p.overnight, !p.positioning, p.owncar, +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
+  const n = [p.cabin !== "economy", p.bags !== "personal", p.overnight, !p.positioning, p.owncar, p.noroadborder, +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
   els.prefcount.textContent = n;
   els.prefcount.hidden = n === 0;
   els.stopoverWrap.hidden = !p.positioningEnd;
@@ -198,7 +198,7 @@ function restoreForm() {
     els.from2.value = s.from2 ?? ""; els.name1.value = s.name1 ?? ""; els.name2.value = s.name2 ?? ""; els.hosts2.checked = !!s.hosts2;
     if (s.from2Place && s.from2) from2Box.setPlace(s.from2Place);
     if (s.rdate && s.rdate >= els.date.value) els.rdate.value = s.rdate;
-    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar;
+    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; els.noroadborder.checked = !!s.noroadborder;
     if ([...els.stopoverHours.options].some((o) => o.value === String(s.stopoverHours))) els.stopoverHours.value = String(s.stopoverHours);
     els.value.value = s.value ?? 0; els.cents.value = s.cents ?? 1.4;
     if ([...els.maxStops.options].some((o) => o.value === String(s.maxStops ?? ""))) els.maxStops.value = String(s.maxStops ?? "");
@@ -351,6 +351,7 @@ function segmentsOf(it) {
     } else {
       g ??= { type: "ground", minutes: 0, cost: 0, kinds: new Set(), legs: [], live: false };
       g.minutes += l.minutes; g.cost += l.cost; g.kinds.add(l.kind); g.legs.push(l);
+      if (l.border) g.border = l.border;
     }
   }
   flush();
@@ -361,7 +362,7 @@ function segName(s) {
   if (s.type === "flight") return [s.leg.airline, s.leg.flightNumber].filter(Boolean).join(" ") || "Flight";
   if (s.type === "hotel") return "Hotel night";
   const ride = s.legs.find((l) => l.kind !== "ground");
-  return ride ? ride.label : "Taxi";
+  return ride ? ride.label : s.border ? "Taxi across the border" : "Taxi";
 }
 const placeLabel = (n) => { const m = /\(([A-Z]{3})\)/.exec(n || ""); const t = m ? m[1] : String(n || "").split(",")[0].trim(); return t.length > 12 ? `${t.slice(0, 11)}…` : t; };
 
@@ -423,7 +424,7 @@ function routeGraphHtml(it) {
   const nodeCell = (i) => `<div class="rh-node"><span class="rh-dot${i === nodes.length - 1 ? " end" : ""}"></span></div>`;
   let row1 = nodeCell(0);
   segs.forEach((s, i) => {
-    row1 += `<div class="rh-seg${s.type === "flight" ? " fly" : ""}${s === sleeper ? " night" : ""}"><div class="rh-seglabel">${segIcon(s)}${s.type === "hotel" ? "1 night" : dur(s.minutes)}${s === sleeper ? ' <span class="zz">sleep</span>' : ""}</div><div class="rh-line"></div></div>${nodeCell(i + 1)}`;
+    row1 += `<div class="rh-seg${s.type === "flight" ? " fly" : ""}${s === sleeper ? " night" : ""}"><div class="rh-seglabel">${segIcon(s)}${s.type === "hotel" ? "1 night" : dur(s.minutes)}${s.border ? ' <span class="zz">border</span>' : ""}${s === sleeper ? ' <span class="zz">sleep</span>' : ""}</div><div class="rh-line"></div></div>${nodeCell(i + 1)}`;
   });
   const nodeText = (n) => `<div class="rh-nodetext"><b>${esc(n.label)}</b>${n.sub || "&nbsp;"}</div>`;
   let row2 = nodeText(nodes[0]);
@@ -463,9 +464,11 @@ function stopTag(it) {
 }
 const sleepTag = (it) => (it.sleepsOnPlane ? `<span class="tag live" title="${Math.round(it.nightFlyingMinutes / 6) / 10} hours of the night in the air">Sleep on the plane</span>` : "");
 
+const borderTag = (it) => (it.borderCrossings?.length ? `<span class="tag warn" title="${esc(it.borderCrossings.map((b) => `${b.label} border${b.minutes ? `: about ${b.minutes} min at the border (included in the times); bring your passport` : ": bring your passport (the check is part of boarding)"}`).join("; "))}">Border crossing</span>` : "");
+
 function tagsHtml(it) {
   const out = [];
-  out.push(stopTag(it), sleepTag(it));
+  out.push(stopTag(it), sleepTag(it), borderTag(it));
   if (it.separateTickets) out.push(`<span class="tag warn">${it.flightCount} tickets</span>`);
   if (it.hotelNights) out.push(`<span class="tag">${I.bed}${it.hotelNights} night${it.hotelNights > 1 ? "s" : ""}</span>`);
   if (flightsOf(it).length && allLive(it)) out.push(`<span class="tag live">Live fares</span>`);
@@ -689,7 +692,7 @@ function tripHtml(it, res, query) {
       const isEnd = i === last;
       const sub = l.kind === "hotel"
         ? `Night of ${esc(l.checkIn ? dayLabel(l.checkIn) : "your trip")}`
-        : `${esc(l.from === l.to ? l.from : `${l.from} → ${l.to}`)}${l.minutes ? ` · ${dur(l.minutes)}` : ""}${isEnd && t.arriveAt ? ` · arrive about <b>${esc(timeOf(t.arriveAt))}</b>` : ""}`;
+        : `${esc(l.from === l.to ? l.from : `${l.from} → ${l.to}`)}${l.minutes ? ` · ${dur(l.minutes)}` : ""}${isEnd && t.arriveAt ? ` · arrive about <b>${esc(timeOf(t.arriveAt))}</b>` : ""}${l.border ? (l.border.minutes ? ` · includes about ${l.border.minutes} min at the border: bring your passport` : ` · crosses the ${l.border.label} border: bring your passport (the check is part of boarding)`) : ""}`;
       const link = legLink(l, query.date);
       return `<div class="tli">${railHtml({ dot: first || isEnd ? "ground" : "", line: isEnd ? "none" : "ground" })}<div class="tlbody"><div class="tcard">
         <div class="l"><span class="ic">${kindIcon(l.kind)}</span><div><div class="tt">${esc(l.kind === "ground" ? l.label : l.label)}</div><div class="ts">${sub}${link ? ` · <a href="${esc(link.href)}" target="_blank" rel="noopener noreferrer">${esc(link.text)}</a>` : ""}</div></div></div>
@@ -995,7 +998,7 @@ function queryFromForm() {
   return {
     origin: places.origin, destination: places.destination, freeStay: places.stay || null, travellers: +els.travellers.value || 1, date: els.date.value, returnDate: p.round ? els.rdate.value : "",
     beforeHours: els.before.value, afterHours: els.after.value, modes: modes(),
-    overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar,
+    overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar, noRoadBorder: p.noroadborder,
     valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags, cabin: p.cabin,
     maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minHours, sleepValue: p.sleepValue, sleepHours: p.sleepHours,
   };
@@ -1159,7 +1162,7 @@ $("apply-prefs").addEventListener("click", () => els.prefs.close());
 els.prefs.addEventListener("click", (e) => { if (e.target === els.prefs) els.prefs.close(); });
 $("reset-prefs").addEventListener("click", () => {
   setRadio("bags", "personal"); setRadio("rank", "cash"); setRadio("cabin", "economy");
-  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false;
+  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false; els.noroadborder.checked = false;
   els.value.value = 0; els.cents.value = 1.4;
   els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;
   saveForm();

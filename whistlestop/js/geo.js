@@ -43,7 +43,7 @@ export function ownCarCost(km) {
 }
 
 // A ground transfer between two points. `from`/`to` need lat/lon/name.
-export function groundLeg(from, to, { ownCar = false } = {}) {
+export function groundLeg(from, to, { ownCar = false, noRoadBorder = false } = {}) {
   const km = haversineKm(from, to);
   if (km < 0.3) {
     return { kind: "ground", from: from.name, to: to.name, km, minutes: 3, cost: 0, source: "estimate", label: "Walk" };
@@ -51,14 +51,39 @@ export function groundLeg(from, to, { ownCar = false } = {}) {
   const ride = rideshareCost(km);
   const drive = ownCarCost(km);
   const useOwn = ownCar && km >= 8 && drive < ride;
+  const border = borderCrossing(from, to);
+  if (border && noRoadBorder) {
+    // "no taxi or lift across a border": this road transfer simply is not on offer
+    return { kind: "ground", from: from.name, to: to.name, km, minutes: Infinity, cost: Infinity, source: "estimate", label: "Not available (crosses a border)", border, blocked: true };
+  }
+  const base = useOwn ? "Drive (own car; the driver needs a passport)" : border ? "Cross-border taxi (book ahead; many ride apps won't cross)" : "Rideshare / taxi";
   return {
     kind: "ground",
     from: from.name,
     to: to.name,
     km,
-    minutes: groundMinutes(km),
-    cost: useOwn ? drive : ride,
+    minutes: groundMinutes(km) + (border ? border.minutes : 0),
+    cost: border && !useOwn ? Math.round(ride * CROSS_BORDER_TAXI) : useOwn ? drive : ride, // a licensed cross-border cab costs more than a local fare
     source: "estimate",
-    label: useOwn ? "Drive (own car)" : "Rideshare / taxi",
+    label: border ? `${base}, crossing the ${border.label} border` : base,
+    ...(border ? { border } : {}),
   };
+}
+
+// ---- borders ------------------------------------------------------------------------------------------
+// A road transfer that crosses between two countries (Perrysburg, Ohio to Toronto Pearson) stops at passport
+// control: time is added and the traveller is told to bring a passport. Countries with no checks between them
+// (the Schengen area and its neighbours that share it, and the UK-Ireland Common Travel Area) add nothing.
+export const BORDER_MINUTES = 40;
+export const CROSS_BORDER_TAXI = 1.3; // estimate: cross-border cabs charge a premium
+const NO_CHECKS = new Set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE CH AD MC SM VA".split(" "));
+const COUNTRY = { US: "US", CA: "Canada", MX: "Mexico", GB: "UK", IE: "Ireland", FR: "France", DE: "Germany", CH: "Switzerland", NL: "Netherlands", BE: "Belgium", ES: "Spain", IT: "Italy", AT: "Austria", TR: "Turkey", RS: "Serbia", UA: "Ukraine", MA: "Morocco", TH: "Thailand", MY: "Malaysia", SG: "Singapore", AR: "Argentina", CL: "Chile", BR: "Brazil", UY: "Uruguay", PY: "Paraguay", ZA: "South Africa", NA: "Namibia", BW: "Botswana", ZW: "Zimbabwe", AE: "UAE", OM: "Oman" };
+const WORD = (c) => COUNTRY[c] || c;
+export function borderCrossing(from, to) {
+  const a = String(from?.cc || "").toUpperCase();
+  const b = String(to?.cc || "").toUpperCase();
+  if (!a || !b || a === b) return null;
+  if (NO_CHECKS.has(a) && NO_CHECKS.has(b)) return null; // open borders
+  if ((a === "GB" && b === "IE") || (a === "IE" && b === "GB")) return null; // Common Travel Area
+  return { from: a, to: b, minutes: BORDER_MINUTES, label: `${WORD(a)}–${WORD(b)}` };
 }
