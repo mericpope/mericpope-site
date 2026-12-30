@@ -150,7 +150,7 @@ function updatePrefsUi() {
   // a whole area (Europe, Italy) prices a bounded set of the most promising trips; no stopover is offered into it
   const area = !!(toBox.place?.region || fromBox.place?.region);
   // a lie-flat seat prices two classes (business and first), so every search is looked up twice
-  const oneWay = (area ? 8 : (p.overnight ? 28 : 21) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0)) * (p.cabin === "lieflat" ? 2 : 1);
+  const oneWay = (area ? 16 : (p.overnight ? 28 : 21) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0)) * (p.cabin === "lieflat" ? 2 : 1);
   // people starting in different places: only offered for 2+ travellers, one way
   const many = +p.travellers >= 2;
   els.groupRow.hidden = !many;

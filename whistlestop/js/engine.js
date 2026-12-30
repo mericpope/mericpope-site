@@ -445,7 +445,13 @@ const regionChains = (region, ctx) => regionAirports(ctx, region).map((A) => mak
 // Pricing every airport of a continent would cost a lot of live searches. Keep the ones that are plausible
 // against the airports on the other side - flights at least as long as the minimum (with slack, since our
 // flight-time model is rough), cheapest by our estimate first.
-const REGION_MAX_AIRPORTS = 16;
+const REGION_MAX_AIRPORTS = 24;
+// The airports that carry most of the long-haul flights to and from North America. When only some of an area's
+// airports can be priced, these go first: estimated fare alone would favour the ones nearest to the other side
+// (Iceland, the Azores) over Amsterdam or Frankfurt, which is where many of the real nonstops are.
+const MAJOR_ORDER = ["LHR", "CDG", "AMS", "FRA", "DUB", "MUC", "ZRH", "FCO", "MAD", "LIS", "BCN", "CPH", "BRU", "KEF", "MAN", "EDI", "ARN", "OSL", "VIE", "MXP", "ATH", "IST", "WAW", "HEL", "LGW", "GVA", "BER", "DUS", "SNN", "OPO"];
+const MAJOR_GATEWAYS = new Set(MAJOR_ORDER);
+const majorRank = (code) => { const i = MAJOR_ORDER.indexOf(code); return i < 0 ? 99 : i; };
 const REGION_LIVE_TOP = 40; // trips priced live when an end of the trip is an area
 function trimRegion(chains, others, regionIsDestination, opts, ctx) {
   const minMinutes = (opts.minFlightHours || 0) * 60 * 0.85;
@@ -463,7 +469,8 @@ function trimRegion(chains, others, regionIsDestination, opts, ctx) {
   // The major gateways (tier 1: London, Dublin, Paris...) first - they are where the real long-haul fares
   // are, and the nearest small airports (say the Azores) would otherwise crowd them out on estimated price.
   // A small country with few gateways fills the rest from its regional airports.
-  return scored.sort((a, b) => a.c.end.tier - b.c.end.tier || a.fare - b.fare).slice(0, REGION_MAX_AIRPORTS).map((x) => x.c);
+  const major = (x) => (MAJOR_GATEWAYS.has(x.c.end.code) ? 0 : 1);
+  return scored.sort((a, b) => a.c.end.tier - b.c.end.tier || major(a) - major(b) || a.fare - b.fare).slice(0, REGION_MAX_AIRPORTS).map((x) => x.c);
 }
 
 function chainsToAirports(point, windowMin, noHotelMin, ctx, allowHop, hopMin = 0) {
@@ -1279,15 +1286,23 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
   if (regionSearch) {
     // every airport of the area gets looked at once (its best way there) before any gets a second look
     const areaEnd = (it) => (opts.destination?.region ? it.landing : it.jumpOff);
+    // ...and so does every MAJOR airport on the other side (Chicago, Cincinnati, Toronto...): a long taxi to a
+    // far gateway makes it rank low on estimated cost, but it is where many of the real flights are, and the
+    // limited number of trips priced must not all go to the nearest few airports.
+    const otherEnd = (it) => (opts.destination?.region ? it.jumpOff : it.landing);
     const seenEnds = new Set();
+    const seenOther = new Set();
     const firstLook = [];
+    const gateways = [];
     const secondLook = [];
     for (const it of candidates) {
       const id = areaEnd(it).id;
-      if (seenEnds.has(id)) secondLook.push(it);
-      else { seenEnds.add(id); firstLook.push(it); }
+      const o = otherEnd(it);
+      if (!seenEnds.has(id)) { seenEnds.add(id); firstLook.push(it); if (o.tier <= 1) seenOther.add(o.id); }
+      else if (o.tier <= 1 && !seenOther.has(o.id)) { seenOther.add(o.id); gateways.push(it); }
+      else secondLook.push(it);
     }
-    candidates = [...firstLook, ...secondLook];
+    candidates = [...firstLook, ...gateways, ...secondLook];
   }
   const isSmall = (it) => [it.jumpOff, it.landing, it.pre.pos?.from, it.post.pos?.from].some((h) => h && h.tier === 3);
   let smallPairs = 0;
@@ -1398,14 +1413,34 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
   const coverCap = Math.floor((deps.coverMax ?? COVER_MAX_CALLS) / opts.cabins.length);
   const covered = new Set();
   let coverCalls = 0;
-  for (const g of [...groups.values()]) {
+  // All the long-flight searches of one day, together (an area search splits its airports into several).
+  const mainDays = new Map();
+  for (const g of groups.values()) {
     if (g.name !== "main" || g.round !== 1 || !g.pairs.size) continue;
+    const d = mainDays.get(g.date) || { g, pairs: new Map() };
+    for (const [k, p] of g.pairs) d.pairs.set(k, p);
+    mainDays.set(g.date, d);
+  }
+  const tierOf = new Map(ctx.airports.map((a) => [a.code, a.tier ?? 3]));
+  const tier = (code) => tierOf.get(code) ?? 3;
+  for (const { g, pairs: dayPairs } of mainDays.values()) {
     const date = g.date || ctx.date;
-    const all = [...g.pairs.values()];
+    const all = [...dayPairs.values()];
     const hasQuote = (p) => byKey.has(`${g.date}|${p.from}-${p.to}`);
-    const lacks = (side) => [...g[side]].filter((code) => !all.some((p) => p[side === "to" ? "to" : "from"] === code && hasQuote(p)));
-    const jobs = [...lacks("to").map((c) => all.filter((p) => p.to === c)), ...lacks("from").map((c) => all.filter((p) => p.from === c))];
-    for (const pairs of jobs) {
+    const expectedOf = (from, to) => dayPairs.get(`${from}-${to}`)?.expected;
+    const uniq = (side) => [...new Set(all.map((p) => p[side]))];
+    const lacks = (side) => uniq(side).filter((code) => !all.some((p) => p[side] === code && hasQuote(p)));
+    // the best partners to ask an uncovered airport about: the major airports on the other side (8 at most)
+    // (major airports first, and among those the ones that already showed real flights in this search)
+    const proven = (side, code) => all.filter((p) => p[side] === code && hasQuote(p)).length;
+    const partners = (side) => uniq(side).sort((a, b) => tier(a) - tier(b) || proven(side, b) - proven(side, a) || majorRank(a) - majorRank(b)).slice(0, 8);
+    const origins = partners("from");
+    const dests = partners("to");
+    const jobs = [
+      ...lacks("to").map((c) => ({ code: c, pairs: origins.map((f) => ({ from: f, to: c, expected: expectedOf(f, c) })).filter((p) => p.from !== p.to) })),
+      ...lacks("from").map((c) => ({ code: c, pairs: dests.map((t) => ({ from: c, to: t, expected: expectedOf(c, t) })).filter((p) => p.from !== p.to) })),
+    ].sort((a, b) => tier(a.code) - tier(b.code)); // major airports first; tiny fields only if the cap allows
+    for (const { pairs } of jobs) {
       if (coverCalls >= coverCap) break;
       // an earlier follow-up may already have covered this airport (a pair covers both its ends)
       if (pairs.some(hasQuote)) continue;
