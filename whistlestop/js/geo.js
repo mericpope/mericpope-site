@@ -15,15 +15,22 @@ export function haversineKm(a, b) {
   return 2 * EARTH_KM * Math.asin(Math.sqrt(h));
 }
 
-// Roads are longer than the crow flies.
-const roadKm = (km) => km * 1.3;
+// Roads are longer than the crow flies: about 30% on a short hop through town, about 20% on a long run, where
+// the road is mostly a straight motorway/interstate (Perrysburg to Cleveland: 149 km as the crow flies, 193 km
+// by road).
+const roadKm = (km) => km * (km < 100 ? 1.3 : 1.2);
 
-// Door-to-door minutes for a road transfer: blended urban -> highway speed.
+// Door-to-door minutes for a road transfer: blended urban -> highway speed. Long runs go at motorway pace
+// (about 100 km/h average, 65-70 mph signs), which is what real drives of 2-5 hours look like: Perrysburg to
+// Cincinnati is 3h, to Chicago 4h, to Toronto 4h45. (An earlier flat 70 km/h put Cincinnati at 5.5 hours.)
 export function groundMinutes(km) {
   const road = roadKm(km);
-  const speed = road < 20 ? 28 : road < 60 ? 45 : 70;
+  const speed = road < 20 ? 28 : road < 60 ? 45 : road < 120 ? 75 : 100;
   return Math.round((road / speed) * 60) + 5;
 }
+
+// The farthest crow-flies distance a road transfer of this many minutes can cover (used to skip far airports).
+export const maxStraightKm = (minutes) => minutes * 1.4 + 10;
 
 // Rideshare-style fare: base + distance + time.
 export function rideshareCost(km) {

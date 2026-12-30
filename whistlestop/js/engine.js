@@ -25,7 +25,7 @@
 // from your local hub.
 //
 // Pure ESM - runs in the browser and under `node --test`.
-import { groundLeg, groundMinutes, haversineKm, round2 } from "./geo.js";
+import { groundLeg, groundMinutes, haversineKm, maxStraightKm, round2 } from "./geo.js";
 import { flightEstimate, linkEstimate, hotelEstimate } from "./pricing.js";
 import { cleanRegion } from "./regions.js";
 
@@ -344,7 +344,7 @@ function keepBest(map, chain) {
 // With ~4,000 airports, never test them all: a road transfer of N minutes can't
 // cover more than ~0.9*N km in a straight line (70 km/h road speed / 1.3 detour),
 // so only airports inside that box can possibly fit. Cached per hub.
-const windowKm = (minutes) => Math.max(10, minutes * 0.9 + 10);
+const windowKm = (minutes) => Math.max(10, maxStraightKm(minutes));
 
 function within(list, p, km) {
   const dLat = km / 111;
@@ -971,6 +971,8 @@ const COVERAGE = {
   wide: { hubs: 48, hopHubs: 5, hopStarts: 4, plain: 10, spill: false, stopOrigins: 3, stopHubs: 16, stopHops: 8 },
   all: { hubs: Infinity, hopHubs: 40, hopStarts: 8, plain: Infinity, spill: true, stopOrigins: 3, stopHubs: 30, stopHops: 20 },
 };
+// Most follow-up lookups (one per airport left unpriced by the first grid search) in one search.
+const COVER_MAX_CALLS = 12;
 const SMALL_AIRPORTS_PRICED = 8; // tier-3 fields: one batch's worth (they rarely have service)
 
 // One request per (role, DAY): a repositioning flight before a hotel night flies the day before.
@@ -1388,6 +1390,53 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
   if (!mainPriced) return; // nothing trustworthy: stay on estimates (and say so)
   live.active = true;
 
+  // Round 1b: COVERAGE. One search over many airports on each side returns only the best itineraries Google
+  // lists for the WHOLE grid, so airports that don't rank in that list come back empty - often the very
+  // alternatives worth a look (Cincinnati, Toronto, Chicago when the first list is all Detroit). Every airport
+  // of the long flight that got no real quote is asked about on its own, up to a cap, so none is skipped
+  // silently. (One lookup per class asked for, so a lie-flat search covers fewer airports.)
+  const coverCap = Math.floor((deps.coverMax ?? COVER_MAX_CALLS) / opts.cabins.length);
+  const covered = new Set();
+  let coverCalls = 0;
+  for (const g of [...groups.values()]) {
+    if (g.name !== "main" || g.round !== 1 || !g.pairs.size) continue;
+    const date = g.date || ctx.date;
+    const all = [...g.pairs.values()];
+    const hasQuote = (p) => byKey.has(`${g.date}|${p.from}-${p.to}`);
+    const lacks = (side) => [...g[side]].filter((code) => !all.some((p) => p[side === "to" ? "to" : "from"] === code && hasQuote(p)));
+    const jobs = [...lacks("to").map((c) => all.filter((p) => p.to === c)), ...lacks("from").map((c) => all.filter((p) => p.from === c))];
+    for (const pairs of jobs) {
+      if (coverCalls >= coverCap) break;
+      // an earlier follow-up may already have covered this airport (a pair covers both its ends)
+      if (pairs.some(hasQuote)) continue;
+      coverCalls++;
+      live.requested += pairs.length;
+      live.calls++;
+      try {
+        let rows = [];
+        for (const cabin of opts.cabins) {
+          const part = await deps.livePrices(pairs, date, { group: "main", round: 1, batch: g.batch, cover: true, bags: cabinBags(opts), travellers: opts.travellers, minFlightHours: opts.minFlightHours, cabin });
+          rows = rows.concat((part || []).map((r) => (r && Number.isFinite(r.fare) ? tagCabin(r, cabin) : r)));
+        }
+        for (const r of rows) {
+          if (!Number.isFinite(r?.fare)) continue;
+          const key = `${g.date}|${r.from}-${r.to}`;
+          byKey.set(key, byKey.has(key) ? mergeQuotes(byKey.get(key), r) : r);
+          live.priced++;
+          mainPriced++;
+          covered.add(`${r.from}>${r.to}`);
+        }
+      } catch (e) {
+        live.error = live.error || e?.message || String(e);
+        break;
+      }
+    }
+  }
+  if (coverCalls) {
+    live.coverCalls = coverCalls;
+    live.unpriced = live.unpriced.filter((s) => !covered.has(s));
+  }
+
   // Round 2: flights after the long one, now that we know which day it lands.
   for (const it of itineraries) {
     if (it.mode !== "air" || !it.post.pos) continue;
@@ -1559,7 +1608,7 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
     ctx.hubs
       .filter((h) => opts.modes.has(h.type))
       .map((h) => ({ h, m: groundLeg(point, h, { ownCar: ctx.ownCar }).minutes }))
-      .filter((x) => x.m <= 12 * 60) // beyond ~12h by road it's just not this area
+      .filter((x) => x.m <= 8 * 60) // beyond ~8h by road (about 800 km) it's just not this area
       .sort((x, y) => x.m - y.m)
       .slice(0, 3)
       .map((x) => `${x.h.name} (${hoursMinutes(x.m)} by road)`)
