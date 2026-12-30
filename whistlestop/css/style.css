@@ -423,6 +423,20 @@ a.primary, button.primary.inline { text-decoration: none; }
 .switchrow input:checked + .track::after { transform: translateX(20px); }
 .switchrow input:focus-visible + .track { outline: 2px solid var(--brand); outline-offset: 2px; }
 .rank-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* Crossing a border on the ground: three cards, with a plain sentence under them for the one picked */
+.bm { padding: 10px 0 4px; }
+.bmgroup { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.bmr { position: absolute; opacity: 0; pointer-events: none; }
+.bmopt { border: 1px solid var(--line); background: var(--surface); border-radius: 14px; padding: 12px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; cursor: pointer; }
+.bmopt .ico { width: 24px; height: 24px; color: var(--muted); }
+.bmopt b { font-size: 0.86rem; }
+.bmopt small { font-size: 0.74rem; color: var(--muted); line-height: 1.25; }
+.bmr:checked + .bmopt { border: 1.5px solid var(--brand); background: var(--brand-soft); color: var(--brand-ink); }
+.bmr:checked + .bmopt .ico, .bmr:checked + .bmopt small { color: var(--brand-ink); }
+.bmr:focus-visible + .bmopt { outline: 2px solid var(--brand); outline-offset: 2px; }
+.bmnote { display: none; grid-column: 1 / -1; margin: 2px 2px 0; font-size: 0.84rem; line-height: 1.4; color: var(--muted); }
+#bm-any:checked ~ .bn-any, #bm-transit:checked ~ .bn-transit, #bm-none:checked ~ .bn-none { display: block; }
+@media (max-width: 380px) { .bmgroup { grid-template-columns: 1fr; } .bmopt { flex-direction: row; justify-content: flex-start; text-align: left; padding: 10px 12px; } }
 .seg { margin-top: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 4px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .seg label { position: relative; display: flex; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }

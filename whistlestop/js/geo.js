@@ -85,5 +85,5 @@ export function borderCrossing(from, to) {
   if (!a || !b || a === b) return null;
   if (NO_CHECKS.has(a) && NO_CHECKS.has(b)) return null; // open borders
   if ((a === "GB" && b === "IE") || (a === "IE" && b === "GB")) return null; // Common Travel Area
-  return { from: a, to: b, minutes: BORDER_MINUTES, label: `${WORD(a)}–${WORD(b)}` };
+  return { from: a, to: b, minutes: BORDER_MINUTES, label: `${WORD(a)}-${WORD(b)}` };
 }

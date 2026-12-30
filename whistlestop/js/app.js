@@ -16,7 +16,7 @@ const DEFAULT_LAYOVER_COST = 30; // dollars of annoyance per layover, until the 
 const weighted = (q) => +q.valuePerHour > 0 || +q.layoverPenalty > 0 || +q.sleepValue > 0;
 const els = {
   form: $("form"), from: $("from"), to: $("to"), date: $("date"), before: $("before"), after: $("after"),
-  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), bordermode: $("bordermode"),
+  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), 
   value: $("value"), cents: $("cents"),
   maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"),
   go: $("go"), status: $("status"), notice: $("notice"), results: $("results"), summary: $("summary"), recent: $("recent"),
@@ -121,7 +121,7 @@ document.addEventListener("click", (e) => {
 function prefState() {
   return {
     cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
-    owncar: els.owncar.checked, bordermode: els.bordermode.value, value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
+    owncar: els.owncar.checked, bordermode: radio("bordermode") || "any", value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
     maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
     groupSplit: radio("groupmode") === "split", from2: els.from2.value, name1: els.name1.value, name2: els.name2.value, hosts2: els.hosts2.checked,
@@ -198,7 +198,7 @@ function restoreForm() {
     els.from2.value = s.from2 ?? ""; els.name1.value = s.name1 ?? ""; els.name2.value = s.name2 ?? ""; els.hosts2.checked = !!s.hosts2;
     if (s.from2Place && s.from2) from2Box.setPlace(s.from2Place);
     if (s.rdate && s.rdate >= els.date.value) els.rdate.value = s.rdate;
-    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; els.bordermode.value = ["transit", "none"].includes(s.bordermode) ? s.bordermode : s.noroadborder ? "transit" : "any";
+    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; setRadio("bordermode", ["transit", "none"].includes(s.bordermode) ? s.bordermode : s.noroadborder ? "transit" : "any");
     if ([...els.stopoverHours.options].some((o) => o.value === String(s.stopoverHours))) els.stopoverHours.value = String(s.stopoverHours);
     els.value.value = s.value ?? 0; els.cents.value = s.cents ?? 1.4;
     if ([...els.maxStops.options].some((o) => o.value === String(s.maxStops ?? ""))) els.maxStops.value = String(s.maxStops ?? "");
@@ -315,10 +315,10 @@ function noticeHtml(res) {
       un.length ? `<p><b>No real fare came back for ${num(un.length)} airport pair${un.length > 1 ? "s" : ""}</b> that were asked about: ${esc(un.slice(0, 60).join(", "))}${un.length > 60 ? "…" : ""}.</p>` : "",
       dr.length ? `<p><b>Dropped because the real flight times don’t connect:</b> ${esc(dr.slice(0, 30).join(", "))}${dr.length > 30 ? "…" : ""}.</p>` : "",
     ].join("");
-    return `<details class="notice ok"><summary><b>Live prices.</b> ${num(lv.priced)} airport pairs checked in ${lv.calls} live request${lv.calls > 1 ? "s" : ""}${hotels}.</summary><p>Every flight shown is a real quote with its flight number.${dropped} Taxis, trains, buses, ferries and any hotel without a live rate are estimates (marked EST) — there is no real-time source for them.</p>${detail}</details>`;
+    return `<details class="notice ok"><summary><b>Live prices.</b> ${num(lv.priced)} airport pairs checked in ${lv.calls} live request${lv.calls > 1 ? "s" : ""}${hotels}.</summary><p>Every flight shown is a real quote with its flight number.${dropped} Taxis, trains, buses, ferries and any hotel without a live rate are estimates (marked EST), because there is no real-time source for them.</p>${detail}</details>`;
   }
   const why = lv?.error
-    ? `Live flight prices couldn’t be fetched right now (${esc(lv.error)}). This is most often the site’s daily limit on live searches being used up — it resets at midnight UTC.`
+    ? `Live flight prices couldn’t be fetched right now (${esc(lv.error)}). This is most often the site’s daily limit on live searches being used up. It resets at midnight UTC.`
     : "Live flight prices are switched off.";
   return `<div class="notice alert"><b>No real prices available, so no flights are shown.</b> ${why} Whistlestop only shows flights it has a real quote for, rather than guess. Try again later.</div>`;
 }
@@ -328,7 +328,7 @@ function summaryHtml(q, returnDate = "") {
   const dest = shortName(q.destination);
   return `<div class="facts">
       <b>${esc(shortName(q.origin))} ${returnDate ? "⇄" : "→"} ${esc(dest)}</b><span class="sep"></span>
-      <span>${esc(dayLabel(q.date))}${returnDate ? ` – ${esc(dayLabel(returnDate))}` : ""}</span><span class="sep"></span>
+      <span>${esc(dayLabel(q.date))}${returnDate ? ` to ${esc(dayLabel(returnDate))}` : ""}</span><span class="sep"></span>
       <span>${hoursText(q.beforeHours)} to start · ${hoursText(q.afterHours)} to finish</span><span class="sep"></span>
       <span>${esc(cabinText(q) + BAG_LABEL[q.bags])}</span>${q.travellers > 1 ? `<span class="sep"></span><span>${q.travellers} travellers</span>` : ""}
     </div>
@@ -723,9 +723,9 @@ function tripHtml(it, res, query) {
     }).join("")}</ol>` : "";
     return `<div class="tli">${railHtml({ dot: "fly", line: i === last ? "none" : "fly" })}<div class="tlbody"><article class="fcard">
       <div class="fh"><div class="who">${b.ticket ? `<span class="tk">Ticket ${b.ticket}</span>` : ""}<span class="fn">${esc(who)}</span></div><div class="fp"><b>${amt(l)}</b>${badge(l.source)}</div></div>
-      <div class="ft"><div><div class="tm">${esc(depart || "—")}</div><div class="pl">${place(l.fromCode, l.fromCity)}</div></div>
+      <div class="ft"><div><div class="tm">${esc(depart || "-")}</div><div class="pl">${place(l.fromCode, l.fromCity)}</div></div>
         <div class="mid"><span>${dur(l.minutes)}${parts ? " in all" : ""}</span><i></i></div>
-        <div class="right"><div class="tm">${esc(arrive || "—")}</div><div class="pl">${place(l.toCode, l.toCity)}</div></div></div>
+        <div class="right"><div class="tm">${esc(arrive || "-")}</div><div class="pl">${place(l.toCode, l.toCity)}</div></div></div>
       ${partsHtml}
       <div class="ff"><span class="bag">${bag ? `${I.bag}${esc(bag)}` : l.date ? esc(dayLabel(l.date)) : ""}</span>${link ? `<a href="${esc(link.href)}" target="_blank" rel="noopener noreferrer">${esc(link.text)} ${I.ext}</a>` : ""}</div>
     </article>${pointsPanel(l, query)}</div></div>`;
@@ -1143,7 +1143,7 @@ els.form.addEventListener("submit", async (e) => {
       origin2 = toPoint(await from2Box.resolve());
     }
     places = { origin, destination, stay, origin2 };
-    setStatus(radio("triptype") === "round" ? "Checking every reachable airport, both ways — this can take a moment…" : "Checking every reachable airport — this can take a moment…");
+    setStatus(radio("triptype") === "round" ? "Checking every reachable airport, both ways. This can take a moment…" : "Checking every reachable airport. This can take a moment…");
     await runSearch();
     setStatus("");
     saveRecent();
@@ -1162,7 +1162,7 @@ $("apply-prefs").addEventListener("click", () => els.prefs.close());
 els.prefs.addEventListener("click", (e) => { if (e.target === els.prefs) els.prefs.close(); });
 $("reset-prefs").addEventListener("click", () => {
   setRadio("bags", "personal"); setRadio("rank", "cash"); setRadio("cabin", "economy");
-  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false; els.bordermode.value = "any";
+  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false; setRadio("bordermode", "any");
   els.value.value = 0; els.cents.value = 1.4;
   els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;
   saveForm();

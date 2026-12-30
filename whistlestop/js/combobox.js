@@ -92,7 +92,7 @@ export function attachCombobox(input, { getSuggestions, delay = 250, minChars = 
       const { items: found, remoteError } = await getSuggestions(text, controller.signal);
       if (mine !== seq) return;
       items = found;
-      render(found.length ? (remoteError ? "Map search unavailable — showing built-in airports and stations only." : "") : remoteError ? "Place search is unavailable right now. Try an airport code like LHR, or “lat, lon”." : "No matches — try a city, airport code or address.");
+      render(found.length ? (remoteError ? "Map search unavailable. Showing built-in airports and stations only." : "") : remoteError ? "Place search is unavailable right now. Try an airport code like LHR, or “lat, lon”." : "No matches. Try a city, airport code or address.");
     } catch (e) {
       if (e.name !== "AbortError" && mine === seq) {
         items = [];

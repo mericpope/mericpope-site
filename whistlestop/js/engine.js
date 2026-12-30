@@ -968,7 +968,7 @@ function hintMessage(hint, opts) {
   // This is about TRAVEL TIME to the airport, not about whether flights exist: the point you
   // typed is a spot (usually the city centre), and airports are further from it than the limit.
   if (hint.side === "before") return `No route fits within ${opts.beforeHours}h of travel from ${shortName(opts.origin)} to a departure point. Allow ${h} of travel and you could reach ${b.jumpOff.name} and ${onward}.`;
-  if (hint.side === "after") return `No airport is within ${opts.afterHours * 60 < 60 ? `${Math.round(opts.afterHours * 60)}m` : `${opts.afterHours}h`} of travel from ${shortName(opts.destination)} (airports are a drive from the city centre, so this limit rules them all out — it isn't that there are no flights). Allow ${h} to finish and you could land at ${b.landing.name}.`;
+  if (hint.side === "after") return `No airport is within ${opts.afterHours * 60 < 60 ? `${Math.round(opts.afterHours * 60)}m` : `${opts.afterHours}h`} of travel from ${shortName(opts.destination)} (airports are a drive from the city centre, so this limit rules them all out, and it isn't that there are no flights). Allow ${h} to finish and you could land at ${b.landing.name}.`;
   return `No route fits with ${opts.beforeHours}h of travel at the start and ${opts.afterHours}h at the end. Allow about ${h} at both ends and ${b.jumpOff.name} → ${b.landing.name} becomes possible.`;
 }
 
@@ -1637,7 +1637,7 @@ function countHubs(point, windowMin, opts, ctx) {
 function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow, live) {
   const out = [];
   if (live.error && live.active) out.push(`Some live price lookups failed (${live.error}); routes that depend on them are shown as estimates.`);
-  else if (live.error) out.push(`Live prices were unavailable (${live.error}) — showing estimates instead.`);
+  else if (live.error) out.push(`Live prices were unavailable (${live.error}), so showing estimates instead.`);
   if (opts.seat && !live.active) out.unshift("A lie-flat seat needs live prices: Google's own flight details say which flights have one. The numbers shown are economy estimates.");
   else if (opts.cabin > 1 && !live.active) out.unshift(`${CABIN_NAMES[opts.cabin]} fares need live prices. The numbers shown are economy estimates, not ${CABIN_NAMES[opts.cabin].toLowerCase()} prices.`);
   if (opts.seat && live.droppedBySeat) out.push(`${live.droppedBySeat} route${live.droppedBySeat > 1 ? "s were" : " was"} left out because Google doesn't list a lie-flat seat on any of ${live.droppedBySeat > 1 ? "their" : "its"} flights (business and first were both checked).`);
@@ -1655,7 +1655,7 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
     if (!opts.positioningEnd) out.push(`To get a longer flight into another city and then on to your destination, switch on "Check a stopover".`);
   }
   if (live.rejectedByTimetable) out.push(`${live.rejectedByTimetable} route${live.rejectedByTimetable > 1 ? "s were" : " was"} dropped because the real flight times don't connect (for example, the short flight lands after the long one has left).`);
-  else if (live.requested > 0 && live.priced === 0) out.push("The live price provider returned no fares for these routes — showing estimates instead.");
+  else if (live.requested > 0 && live.priced === 0) out.push("The live price provider returned no fares for these routes, so showing estimates instead.");
   const a = countHubs(origin, preWindow, opts, ctx);
   const b = countHubs(destination, postWindow, opts, ctx);
   const nearest = (point) =>
@@ -1667,8 +1667,8 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
       .slice(0, 3)
       .map((x) => `${x.h.name} (${hoursMinutes(x.m)} by road)`)
       .join(", ");
-  if (a === 0) out.push(`No departure point within ${opts.beforeHours}h of ${shortName(origin)}. Nearest in the built-in data: ${nearest(origin) || "none — this area isn't covered yet"}.`);
-  if (b === 0) out.push(`No arrival point within ${opts.afterHours}h of ${shortName(destination)}. Nearest in the built-in data: ${nearest(destination) || "none — this area isn't covered yet"}.`);
+  if (a === 0) out.push(`No departure point within ${opts.beforeHours}h of ${shortName(origin)}. Nearest in the built-in data: ${nearest(origin) || "none (this area isn't covered yet)"}.`);
+  if (b === 0) out.push(`No arrival point within ${opts.afterHours}h of ${shortName(destination)}. Nearest in the built-in data: ${nearest(destination) || "none (this area isn't covered yet)"}.`);
   if (a > 0 && b > 0 && itineraries.length === 0) out.push("Departure and arrival points were found, but none are linked by the selected travel modes (flights need an airport at both ends; trains, buses and ferries need stations on a known route).");
   return out;
 }
