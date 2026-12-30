@@ -136,7 +136,27 @@ const CURATED = [
   S("bus", "DTU", "Detroit downtown (Washington Blvd)", "Detroit", "US", 42.3285, -83.0485),
   S("bus", "DTB", "Detroit Bus Station", "Detroit", "US", 42.3256, -83.0585),
 
+  // ---- More cross-border stations (verified services only; times are estimates) ----
+  // Pacific Northwest: Amtrak Cascades and coaches, Seattle - Vancouver
+  S("rail", "SEA", "Seattle King Street Station", "Seattle", "US", 47.5983, -122.3299, 1),
+  S("rail", "VAN", "Vancouver Pacific Central Station", "Vancouver", "CA", 49.2733, -123.0988, 1),
+  S("bus", "SEB", "Seattle King Street coach stop", "Seattle", "US", 47.5985, -122.3295),
+  S("bus", "VNB", "Vancouver Pacific Central coach stop", "Vancouver", "CA", 49.2735, -123.0985),
+  // New York - Toronto (Maple Leaf) and New York - Montreal (Adirondack)
+  S("rail", "ALB", "Albany-Rensselaer", "Albany", "US", 42.6411, -73.7407),
+  S("rail", "MTR", "Montreal Central Station", "Montreal", "CA", 45.4997, -73.5668, 1),
+  // Ireland: Dublin - Belfast Enterprise, and rail & sail over the Irish Sea
+  S("rail", "DUC", "Dublin Connolly", "Dublin", "IE", 53.3534, -6.2503, 1),
+  S("rail", "BFG", "Belfast Grand Central", "Belfast", "GB", 54.5944, -5.9378, 2),
+  S("rail", "HHR", "Holyhead", "Holyhead", "GB", 53.3078, -4.6314, 3),
+  // Hong Kong - Shenzhen high-speed rail
+  S("rail", "WKL", "Hong Kong West Kowloon", "Hong Kong", "HK", 22.3043, 114.1654, 1),
+  S("rail", "SZN", "Shenzhen North", "Shenzhen", "CN", 22.6094, 114.0295, 1),
+  S("rail", "SZF", "Futian (Shenzhen)", "Shenzhen", "CN", 22.5339, 114.0553, 2),
+
   // ---- Ferry terminals ----
+  S("ferry", "HHD", "Holyhead Ferry Port", "Holyhead", "GB", 53.3125, -4.62, 3),
+  S("ferry", "DPT", "Dublin Port", "Dublin", "IE", 53.3463, -6.2, 3),
   S("ferry", "DVR", "Dover Western Docks", "Dover", "GB", 51.1285, 1.333, 2),
   S("ferry", "CAL", "Calais Ferry Terminal", "Calais", "FR", 50.9709, 1.8631, 2),
   S("ferry", "NHV", "Newhaven Ferry Port", "Newhaven", "GB", 50.786, 0.057, 3),
@@ -270,6 +290,23 @@ export const LINKS = [
   link("bus", "bus", "FlixBus / Greyhound (Toronto - Detroit)", "TOB", "DTB", { speedKmh: 68 }),
   // Windsor - Detroit tunnel bus (The Linq, since Oct 2025: $15 each way, passport needed)
   link("bus", "bus", "The Linq tunnel bus (Windsor - Detroit)", "WDB", "DTU", { fare: 15, speedKmh: 20, checkin: 10 }),
+
+  // Seattle - Vancouver (Amtrak Cascades about 4h; coaches about 3.5h before the border stop)
+  link("rail", "intercity", "Amtrak Cascades", "SEA", "VAN", { speedKmh: 58, checkin: 15 }),
+  link("bus", "bus", "FlixBus / Greyhound (Seattle - Vancouver)", "SEB", "VNB", { speedKmh: 72 }),
+  // New York - Toronto (Maple Leaf) and New York - Montreal (Adirondack): the customs stop makes both very slow, about 12h and 11h
+  link("rail", "intercity", "Amtrak Empire Service", "NYP", "ALB", { speedKmh: 90 }),
+  link("rail", "intercity", "Amtrak Maple Leaf", "NYP", "TOR", { speedKmh: 55 }),
+  link("rail", "intercity", "Amtrak Maple Leaf", "ALB", "TOR", { speedKmh: 50 }),
+  link("rail", "intercity", "Amtrak Adirondack", "NYP", "MTR", { speedKmh: 56 }),
+  link("rail", "intercity", "Amtrak Adirondack", "ALB", "MTR", { speedKmh: 50 }),
+  // Ireland (about 2h Dublin - Belfast; ferry 2h to 3h15 depending on the operator)
+  link("rail", "intercity", "Enterprise (Dublin - Belfast)", "DUC", "BFG", { speedKmh: 80, checkin: 10 }),
+  link("rail", "intercity", "Avanti West Coast (to Holyhead)", "EUS", "HHR"),
+  link("ferry", "ferry", "Holyhead - Dublin ferry", "HHD", "DPT", { speedKmh: 45, checkin: 60 }),
+  // Hong Kong - Shenzhen high-speed rail (about 20 to 30 minutes; passport checks are at the station)
+  link("rail", "highspeed", "High Speed Rail (Hong Kong - Shenzhen)", "WKL", "SZN", { speedKmh: 120, checkin: 40 }),
+  link("rail", "highspeed", "High Speed Rail (Hong Kong - Shenzhen)", "WKL", "SZF", { speedKmh: 120, checkin: 40 }),
 
   // Ferries
   link("ferry", "ferry", "Dover - Calais ferry", "DVR", "CAL", { checkin: 60 }),

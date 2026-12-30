@@ -77,7 +77,7 @@ export function groundLeg(from, to, { ownCar = false, noRoadBorder = false } = {
 export const BORDER_MINUTES = 40;
 export const CROSS_BORDER_TAXI = 1.3; // estimate: cross-border cabs charge a premium
 const NO_CHECKS = new Set("AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE CH AD MC SM VA".split(" "));
-const COUNTRY = { US: "US", CA: "Canada", MX: "Mexico", GB: "UK", IE: "Ireland", FR: "France", DE: "Germany", CH: "Switzerland", NL: "Netherlands", BE: "Belgium", ES: "Spain", IT: "Italy", AT: "Austria", TR: "Turkey", RS: "Serbia", UA: "Ukraine", MA: "Morocco", TH: "Thailand", MY: "Malaysia", SG: "Singapore", AR: "Argentina", CL: "Chile", BR: "Brazil", UY: "Uruguay", PY: "Paraguay", ZA: "South Africa", NA: "Namibia", BW: "Botswana", ZW: "Zimbabwe", AE: "UAE", OM: "Oman" };
+const COUNTRY = { US: "US", CA: "Canada", MX: "Mexico", GB: "UK", IE: "Ireland", FR: "France", DE: "Germany", CH: "Switzerland", NL: "Netherlands", BE: "Belgium", ES: "Spain", IT: "Italy", AT: "Austria", TR: "Turkey", RS: "Serbia", UA: "Ukraine", MA: "Morocco", TH: "Thailand", CN: "China", HK: "Hong Kong", JP: "Japan", KR: "South Korea", IN: "India", NP: "Nepal", VN: "Vietnam", KH: "Cambodia", LA: "Laos",  MY: "Malaysia", SG: "Singapore", AR: "Argentina", CL: "Chile", BR: "Brazil", UY: "Uruguay", PY: "Paraguay", ZA: "South Africa", NA: "Namibia", BW: "Botswana", ZW: "Zimbabwe", AE: "UAE", OM: "Oman" };
 const WORD = (c) => COUNTRY[c] || c;
 export function borderCrossing(from, to) {
   const a = String(from?.cc || "").toUpperCase();
