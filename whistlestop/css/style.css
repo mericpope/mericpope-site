@@ -252,6 +252,7 @@ button.primary:hover:not(:disabled) { filter: brightness(1.07); }
 .fs-wait { display: flex; align-items: center; gap: 6px; margin: 6px 0 0 12px; padding-left: 10px; border-left: 2px dashed var(--warn-ink); color: var(--warn-ink); font-size: 0.82rem; }
 .fs-wait .ico { width: 14px; height: 14px; stroke-width: 2; }
 .rh-segtext { text-align: center; font-size: 0.8rem; color: var(--muted); margin-top: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rh-segtext .rh-air { display: block; white-space: normal; line-height: 1.2; color: var(--ink); }
 .rh-segtext b { display: block; color: var(--ink); font-weight: 600; }
 /* route list (phones) */
 .route-v { display: none; margin: 18px 0 0; padding: 0; list-style: none; flex-direction: column; gap: 10px; }
@@ -423,6 +424,8 @@ a.primary, button.primary.inline { text-decoration: none; }
 .switchrow input:checked + .track { background: var(--brand); }
 .switchrow input:checked + .track::after { transform: translateX(20px); }
 .switchrow input:focus-visible + .track { outline: 2px solid var(--brand); outline-offset: 2px; }
+.subfields { margin: 4px 0 10px; }
+.subfields.off { opacity: 0.45; }
 .rank-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 /* Crossing a border on the ground: three cards, with a plain sentence under them for the one picked */
 .bm { padding: 10px 0 4px; }

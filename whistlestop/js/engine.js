@@ -1015,7 +1015,7 @@ const COVERAGE = {
   all: { hubs: Infinity, hopHubs: 40, hopStarts: 8, plain: Infinity, spill: true, stopOrigins: 3, stopHubs: 30, stopHops: 20 },
 };
 // Most follow-up lookups (one per airport left unpriced by the first grid search) in one search.
-const COVER_MAX_CALLS = 12;
+const COVER_MAX_CALLS = 25;
 const SMALL_AIRPORTS_PRICED = 8; // tier-3 fields: one batch's worth (they rarely have service)
 
 // One request per (role, DAY): a repositioning flight before a hotel night flies the day before.
@@ -1449,6 +1449,7 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
   const coverCap = Math.floor((deps.coverMax ?? COVER_MAX_CALLS) / opts.cabins.length);
   const covered = new Set();
   let coverCalls = 0;
+  let coverSkipped = 0; // airports still unpriced because the follow-up limit was reached
   // All the long-flight searches of one day, together (an area search splits its airports into several).
   const mainDays = new Map();
   for (const g of groups.values()) {
@@ -1477,9 +1478,9 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
       ...lacks("from").map((c) => ({ code: c, pairs: dests.map((t) => ({ from: c, to: t, expected: expectedOf(c, t) })).filter((p) => p.from !== p.to) })),
     ].sort((a, b) => tier(a.code) - tier(b.code)); // major airports first; tiny fields only if the cap allows
     for (const { pairs } of jobs) {
-      if (coverCalls >= coverCap) break;
       // an earlier follow-up may already have covered this airport (a pair covers both its ends)
       if (pairs.some(hasQuote)) continue;
+      if (coverCalls >= coverCap) { coverSkipped++; continue; }
       coverCalls++;
       live.requested += pairs.length;
       live.calls++;
@@ -1503,6 +1504,8 @@ async function refineFlights(itineraries, opts, ctx, deps, live) {
       }
     }
   }
+  live.coverCap = coverCap;
+  live.coverSkipped = coverSkipped;
   if (coverCalls) {
     live.coverCalls = coverCalls;
     live.unpriced = live.unpriced.filter((s) => !covered.has(s));
@@ -1657,6 +1660,7 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
   else if (live.error) out.push(`Live prices were unavailable (${live.error}), so showing estimates instead.`);
   if (opts.seat && !live.active) out.unshift("A lie-flat seat needs live prices: Google's own flight details say which flights have one. The numbers shown are economy estimates.");
   else if (opts.cabin > 1 && !live.active) out.unshift(`${CABIN_NAMES[opts.cabin]} fares need live prices. The numbers shown are economy estimates, not ${CABIN_NAMES[opts.cabin].toLowerCase()} prices.`);
+  if (live.active && live.coverSkipped > 0 && !live.error) out.push(`The search stopped looking up airports one by one after ${live.coverCap} follow-up lookups (a limit that protects your live searches), so ${live.coverSkipped} more airport${live.coverSkipped > 1 ? "s were" : " was"} never priced and ${live.coverSkipped > 1 ? "their routes aren't" : "its routes aren't"} shown.`);
   if (opts.seat && live.droppedBySeat) out.push(`${live.droppedBySeat} route${live.droppedBySeat > 1 ? "s were" : " was"} left out because Google doesn't list a lie-flat seat on any of ${live.droppedBySeat > 1 ? "their" : "its"} flights (business and first were both checked).`);
   const limit = opts.maxLayovers === 0 ? "no layovers" : `${opts.maxLayovers} layover${opts.maxLayovers > 1 ? "s" : ""}`;
   if (live.relaxed) {
@@ -1667,7 +1671,7 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
     out.push(`${live.droppedByStops} route${live.droppedByStops > 1 ? "s were" : " was"} left out because ${live.droppedByStops > 1 ? "they have" : "it has"} more than ${limit} (your stop limit).`);
   }
   if (live.droppedByLength) {
-    const longest = live.longestMainMinutes ? ` The longest single flight found takes ${hoursMinutes(live.longestMainMinutes)}. Lower "Long flight at least" (now ${opts.minFlightHours} h) in Preferences to see them.` : "";
+    const longest = live.longestMainMinutes ? ` The longest single flight found takes ${hoursMinutes(live.longestMainMinutes)}. Switch off "Only long flights" (now ${opts.minFlightHours} h) in Preferences, or lower its hours, to see them.` : "";
     out.push(`${live.droppedByLength} route${live.droppedByLength > 1 ? "s were" : " was"} left out because no single flight in ${live.droppedByLength > 1 ? "them" : "it"} reaches your ${opts.minFlightHours}-hour minimum (connecting flights are not added together).${longest}`);
     if (!opts.positioningEnd) out.push(`To get a longer flight into another city and then on to your destination, switch on "Check a stopover".`);
   }

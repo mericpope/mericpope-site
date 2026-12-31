@@ -19,7 +19,7 @@ const els = {
   form: $("form"), from: $("from"), to: $("to"), date: $("date"), before: $("before"), after: $("after"),
   overnightStart: $("overnightStart"), overnightEnd: $("overnightEnd"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), 
   value: $("value"), cents: $("cents"),
-  maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"),
+  maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"), minOn: $("minOn"), sleepOn: $("sleepOn"),
   go: $("go"), status: $("status"), notice: $("notice"), results: $("results"), summary: $("summary"), recent: $("recent"),
   rdate: $("rdate"), returnBox: $("returnBox"), roundbar: $("roundbar"), travellers: $("travellers"), stay: $("stay"), stayWrap: $("stayWrap"),
   groupRow: $("groupRow"), splitFields: $("splitFields"), from2: $("from2"), name1: $("name1"), name2: $("name2"), hosts2: $("hosts2"), balances: $("balances"), awardList: $("awardList"), pointsSunk: $("pointsSunk"),
@@ -123,7 +123,7 @@ function prefState() {
   return {
     cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnightStart: els.overnightStart.checked, overnightEnd: els.overnightEnd.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
     owncar: els.owncar.checked, bordermode: radio("bordermode") || "any", value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
-    maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
+    maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value, minOn: els.minOn.checked, sleepOn: els.sleepOn.checked,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
     groupSplit: radio("groupmode") === "split", from2: els.from2.value, name1: els.name1.value, name2: els.name2.value, hosts2: els.hosts2.checked,
   };
@@ -156,9 +156,13 @@ function areaSwitch(input, isArea) {
 function updatePrefsUi() {
   const p = prefState();
   const ov = nights(p);
+  for (const [on, box] of [[els.minOn, "minFields"], [els.sleepOn, "sleepFields"]]) {
+    $(box).classList.toggle("off", !on.checked);
+    $(box).querySelectorAll("input").forEach((i) => { i.disabled = !on.checked; });
+  }
   areaSwitch(els.overnightStart, startIsArea());
   areaSwitch(els.overnightEnd, endIsArea());
-  const n = [p.cabin !== "economy", p.bags !== "personal", ov.start, ov.end, !p.positioning, p.owncar, p.bordermode !== "any", +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
+  const n = [p.cabin !== "economy", p.bags !== "personal", ov.start, ov.end, !p.positioning, p.owncar, p.bordermode !== "any", +p.value > 0, p.rank === "points", p.maxStops !== "", (p.minOn && +p.minHours > 0), (p.sleepOn && +p.sleepValue > 0), +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
   els.prefcount.textContent = n;
   els.prefcount.hidden = n === 0;
   els.stopoverWrap.hidden = !p.positioningEnd;
@@ -168,7 +172,7 @@ function updatePrefsUi() {
   // a whole area (Europe, Italy) prices a bounded set of the most promising trips; no stopover is offered into it
   const area = !!(toBox.place?.region || fromBox.place?.region);
   // a lie-flat seat prices two classes (business and first), so every search is looked up twice
-  const oneWay = (area ? 16 : (ov.start || ov.end ? 28 : 21) + (p.positioningEnd ? (ov.end ? 14 : 8) : 0)) * (p.cabin === "lieflat" ? 2 : 1);
+  const oneWay = (13 + (area ? 16 : (ov.start || ov.end ? 28 : 21) + (p.positioningEnd ? (ov.end ? 14 : 8) : 0))) * (p.cabin === "lieflat" ? 2 : 1); // 13 = the extra follow-up lookups allowed per class
   // people starting in different places: only offered for 2+ travellers, one way
   const many = +p.travellers >= 2;
   els.groupRow.hidden = !many;
@@ -220,8 +224,10 @@ function restoreForm() {
     if ([...els.stopoverHours.options].some((o) => o.value === String(s.stopoverHours))) els.stopoverHours.value = String(s.stopoverHours);
     els.value.value = s.value ?? 0; els.cents.value = s.cents ?? 1.4;
     if ([...els.maxStops.options].some((o) => o.value === String(s.maxStops ?? ""))) els.maxStops.value = String(s.maxStops ?? "");
-    els.layoverCost.value = s.layoverCost ?? DEFAULT_LAYOVER_COST; els.minHours.value = s.minHours ?? 0;
-    els.sleepValue.value = s.sleepValue ?? 0; els.sleepHours.value = s.sleepHours ?? 6;
+    els.layoverCost.value = s.layoverCost ?? DEFAULT_LAYOVER_COST;
+    // each limit has its own on/off switch; a setting saved before the switches existed is on when it had a value
+    els.minOn.checked = s.minOn ?? +s.minHours > 0; els.minHours.value = +s.minHours > 0 ? s.minHours : 8;
+    els.sleepOn.checked = s.sleepOn ?? +s.sleepValue > 0; els.sleepValue.value = +s.sleepValue > 0 ? s.sleepValue : 50; els.sleepHours.value = s.sleepHours ?? 6;
     setRadio("rank", s.rank === "points" ? "points" : "cash");
     setRadio("bags", BAG_VALUES.includes(s.bags) ? s.bags : "personal");
     setRadio("cabin", ["economy", "premium", "business", "first", "lieflat"].includes(s.cabin) ? s.cabin : "economy");
@@ -453,7 +459,7 @@ function routeGraphHtml(it) {
   let row2 = nodeText(nodes[0]);
   segs.forEach((s, i) => {
     const price = s.cost > 0 ? (s.live || s.type === "flight" && s.leg.source === "live" ? money(s.cost) : `~${money(s.cost)}`) : s.ticketNext ? '<span class="same">same ticket</span>' : "";
-    row2 += `<div class="rh-segtext"><b>${price || "&nbsp;"}</b>${s.type === "flight" ? esc(segNumber(s) || segAirline(s) || "") : "&nbsp;"}</div>${nodeText(nodes[i + 1])}`;
+    row2 += `<div class="rh-segtext"><b>${price || "&nbsp;"}</b>${s.type === "flight" ? `${segAirline(s) && segNumber(s) ? `<span class="rh-air">${esc(segAirline(s))}</span>` : ""}${esc(segNumber(s) || segAirline(s) || "")}` : "&nbsp;"}</div>${nodeText(nodes[i + 1])}`;
   });
   const compact = segs.length > 7;
   const list = segs.map((s) => {
@@ -1082,7 +1088,7 @@ function queryFromForm() {
     beforeHours: els.before.value, afterHours: els.after.value, modes: modes(),
     overnightStart: nights(p).start, overnightEnd: nights(p).end, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar, borderMode: p.bordermode,
     valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags, cabin: p.cabin,
-    maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minHours, sleepValue: p.sleepValue, sleepHours: p.sleepHours,
+    maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minOn ? p.minHours : 0, sleepValue: p.sleepOn ? p.sleepValue : 0, sleepHours: p.sleepOn ? p.sleepHours : 6,
   };
 }
 
@@ -1246,13 +1252,13 @@ $("reset-prefs").addEventListener("click", () => {
   setRadio("bags", "personal"); setRadio("rank", "cash"); setRadio("cabin", "economy");
   els.overnightStart.checked = false; els.overnightEnd.checked = false; els.positioning.checked = true; els.owncar.checked = false; setRadio("bordermode", "any");
   els.value.value = 0; els.cents.value = 1.4;
-  els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;
+  els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minOn.checked = false; els.minHours.value = 8; els.sleepOn.checked = false; els.sleepValue.value = 50; els.sleepHours.value = 6;
   saveForm();
 });
 els.prefs.addEventListener("change", () => { saveForm(); });
 // Ranking inputs re-sort instantly without re-geocoding (the live lookups are cached, so this costs nothing).
 let timer;
-for (const el of [els.value, els.layoverCost, els.sleepValue, els.sleepHours]) {
+for (const el of [els.value, els.layoverCost, els.sleepValue, els.sleepHours, els.sleepOn]) {
   el.addEventListener("input", () => {
     if (!places || !view) return;
     clearTimeout(timer);
