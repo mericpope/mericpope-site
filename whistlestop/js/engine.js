@@ -151,7 +151,11 @@ export function normalize(input) {
     stopoverNear: input.stopoverNear && Number.isFinite(input.stopoverNear.lat) && Number.isFinite(input.stopoverNear.lon) && input.stopoverNear.km > 0 ? { lat: input.stopoverNear.lat, lon: input.stopoverNear.lon, km: input.stopoverNear.km } : null,
     // Somewhere you can sleep for free (home, friends) - a night within FREE_STAY_KM of it costs nothing.
     freeStay: input.freeStay && Number.isFinite(input.freeStay.lat) && Number.isFinite(input.freeStay.lon) ? { name: String(input.freeStay.name || "your place"), lat: input.freeStay.lat, lon: input.freeStay.lon } : null, // "start" on a return trip: the hop is the FIRST flight
-    overnight: !!input.overnight,
+    // A hotel night may stretch the start limit and the finish limit separately: a night before the airport is one
+    // thing, a night after landing another. The old single "overnight" switch sets both.
+    overnightStart: !!(input.overnightStart ?? input.overnight),
+    overnightEnd: !!(input.overnightEnd ?? input.overnight),
+    overnight: !!(input.overnightStart ?? input.overnight) || !!(input.overnightEnd ?? input.overnight),
     ownCar: !!input.ownCar,
     // borderMode: "any" | "transit" (no taxi or lift across a border: use a train or bus) | "none" (stay on this side of every border on the ground)
     noRoadBorder: !!input.noRoadBorder || input.borderMode === "transit" || input.borderMode === "none",
@@ -207,6 +211,9 @@ function buildContext(data, opts) {
     positioning: opts.positioning && opts.modes.has("air") && !opts.origin?.region,
     positioningEnd: opts.positioningEnd && opts.modes.has("air") && !opts.destination?.region && !opts.origin?.region,
     overnight: opts.overnight,
+    overnightStart: opts.overnightStart,
+    overnightEnd: opts.overnightEnd,
+    stopoverOvernight: opts.stopoverSide === "start" ? opts.overnightStart : opts.overnightEnd, // the night in a stopover city is on the side the stopover is
     freeStay: opts.freeStay,
     stopoverNear: opts.stopoverNear,
     travellers: opts.travellers,
@@ -601,7 +608,7 @@ function chainsToAirports(point, windowMin, noHotelMin, ctx, allowHop, hopMin = 
           if (!est || C0.minutes + est.minutes > flightWindow) continue; // the allowance is for the FLIGHT; the coach is capped by distance
           const pos = { from: A1, to: Y, est, xfer };
           hops.push(makeChain(C0.base, X, "flight", ctx, sameDayMin, pos));
-          if (stopover && ctx.overnight) hops.push(makeChain(C0.base, X, "flight", ctx, 0, pos));
+          if (stopover && ctx.stopoverOvernight) hops.push(makeChain(C0.base, X, "flight", ctx, 0, pos));
         }
       }
     }
@@ -772,8 +779,8 @@ export async function search(rawInput, data, deps = {}) {
 
   const beforeMin = opts.beforeHours * 60;
   const afterMin = opts.afterHours * 60;
-  const preWindow = opts.overnight ? beforeMin * 2 : beforeMin;
-  const postWindow = opts.overnight ? afterMin * 2 : afterMin;
+  const preWindow = opts.overnightStart ? beforeMin * 2 : beforeMin;
+  const postWindow = opts.overnightEnd ? afterMin * 2 : afterMin;
 
   const itineraries = [];
 
@@ -915,6 +922,8 @@ export function returnLeg(raw) {
     date: raw.returnDate,
     beforeHours: o.afterHours,
     afterHours: o.beforeHours,
+    overnightStart: o.overnightEnd, // the night after landing out is the night before leaving back
+    overnightEnd: o.overnightStart,
     positioning: o.positioningEnd, // stopover out => hop first on the way back
     positioningEnd: o.positioning, // short flight at the start out => short flight at the end back
     stopover: false,

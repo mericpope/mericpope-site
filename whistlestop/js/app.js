@@ -16,7 +16,7 @@ const DEFAULT_LAYOVER_COST = 30; // dollars of annoyance per layover, until the 
 const weighted = (q) => +q.valuePerHour > 0 || +q.layoverPenalty > 0 || +q.sleepValue > 0;
 const els = {
   form: $("form"), from: $("from"), to: $("to"), date: $("date"), before: $("before"), after: $("after"),
-  overnight: $("overnight"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), 
+  overnightStart: $("overnightStart"), overnightEnd: $("overnightEnd"), positioning: $("positioning"), positioningEnd: $("positioningEnd"), stopoverHours: $("stopoverHours"), stopoverWrap: $("stopoverHoursWrap"), owncar: $("owncar"), 
   value: $("value"), cents: $("cents"),
   maxStops: $("maxStops"), layoverCost: $("layoverCost"), minHours: $("minHours"), sleepValue: $("sleepValue"), sleepHours: $("sleepHours"),
   go: $("go"), status: $("status"), notice: $("notice"), results: $("results"), summary: $("summary"), recent: $("recent"),
@@ -120,7 +120,7 @@ document.addEventListener("click", (e) => {
 
 function prefState() {
   return {
-    cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnight: els.overnight.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
+    cabin: radio("cabin") || "economy", bags: radio("bags") || "personal", overnightStart: els.overnightStart.checked, overnightEnd: els.overnightEnd.checked, positioning: els.positioning.checked, positioningEnd: els.positioningEnd.checked, stopoverHours: els.stopoverHours.value,
     owncar: els.owncar.checked, bordermode: radio("bordermode") || "any", value: els.value.value, cents: els.cents.value, rank: radio("rank") || "cash",
     maxStops: els.maxStops.value, layoverCost: els.layoverCost.value, minHours: els.minHours.value, sleepValue: els.sleepValue.value, sleepHours: els.sleepHours.value,
     round: radio("triptype") === "round", rdate: els.rdate.value, travellers: els.travellers.value, stay: els.stay.value,
@@ -138,9 +138,26 @@ function syncReturn() {
   if (round && els.date.value && (!els.rdate.value || els.rdate.value < els.date.value)) els.rdate.value = addDaysIso(els.date.value, 7);
 }
 
+// For an AREA (Europe, Italy) you leave from or land at any airport in it: there is no trip to or from an airport to
+// stretch with a night, so that side's overnight switch is switched off (its setting is kept for when a city is typed).
+const startIsArea = () => !!fromBox.place?.region;
+const endIsArea = () => !!toBox.place?.region;
+const nights = (p) => ({ start: p.overnightStart && !startIsArea(), end: p.overnightEnd && !endIsArea() });
+function areaSwitch(input, isArea) {
+  const label = input.closest("label");
+  const small = label.querySelector("small");
+  small.dataset.orig ??= small.textContent;
+  input.disabled = isArea;
+  label.classList.toggle("areaoff", isArea);
+  small.textContent = isArea ? "Not needed: an area has no trip to the airport. You can use any airport in it." : small.dataset.orig;
+}
+
 function updatePrefsUi() {
   const p = prefState();
-  const n = [p.cabin !== "economy", p.bags !== "personal", p.overnight, !p.positioning, p.owncar, p.bordermode !== "any", +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
+  const ov = nights(p);
+  areaSwitch(els.overnightStart, startIsArea());
+  areaSwitch(els.overnightEnd, endIsArea());
+  const n = [p.cabin !== "economy", p.bags !== "personal", ov.start, ov.end, !p.positioning, p.owncar, p.bordermode !== "any", +p.value > 0, p.rank === "points", p.maxStops !== "", +p.minHours > 0, +p.sleepValue > 0, +p.layoverCost !== DEFAULT_LAYOVER_COST].filter(Boolean).length;
   els.prefcount.textContent = n;
   els.prefcount.hidden = n === 0;
   els.stopoverWrap.hidden = !p.positioningEnd;
@@ -150,7 +167,7 @@ function updatePrefsUi() {
   // a whole area (Europe, Italy) prices a bounded set of the most promising trips; no stopover is offered into it
   const area = !!(toBox.place?.region || fromBox.place?.region);
   // a lie-flat seat prices two classes (business and first), so every search is looked up twice
-  const oneWay = (area ? 16 : (p.overnight ? 28 : 21) + (p.positioningEnd ? (p.overnight ? 14 : 8) : 0)) * (p.cabin === "lieflat" ? 2 : 1);
+  const oneWay = (area ? 16 : (ov.start || ov.end ? 28 : 21) + (p.positioningEnd ? (ov.end ? 14 : 8) : 0)) * (p.cabin === "lieflat" ? 2 : 1);
   // people starting in different places: only offered for 2+ travellers, one way
   const many = +p.travellers >= 2;
   els.groupRow.hidden = !many;
@@ -198,7 +215,7 @@ function restoreForm() {
     els.from2.value = s.from2 ?? ""; els.name1.value = s.name1 ?? ""; els.name2.value = s.name2 ?? ""; els.hosts2.checked = !!s.hosts2;
     if (s.from2Place && s.from2) from2Box.setPlace(s.from2Place);
     if (s.rdate && s.rdate >= els.date.value) els.rdate.value = s.rdate;
-    els.overnight.checked = !!s.overnight; els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; setRadio("bordermode", ["transit", "none"].includes(s.bordermode) ? s.bordermode : s.noroadborder ? "transit" : "any");
+    els.overnightStart.checked = !!(s.overnightStart ?? s.overnight); els.overnightEnd.checked = !!(s.overnightEnd ?? s.overnight); els.positioning.checked = s.positioning !== false; els.positioningEnd.checked = s.positioningEnd === true; els.owncar.checked = !!s.owncar; setRadio("bordermode", ["transit", "none"].includes(s.bordermode) ? s.bordermode : s.noroadborder ? "transit" : "any");
     if ([...els.stopoverHours.options].some((o) => o.value === String(s.stopoverHours))) els.stopoverHours.value = String(s.stopoverHours);
     els.value.value = s.value ?? 0; els.cents.value = s.cents ?? 1.4;
     if ([...els.maxStops.options].some((o) => o.value === String(s.maxStops ?? ""))) els.maxStops.value = String(s.maxStops ?? "");
@@ -470,7 +487,7 @@ const sleepTag = (it) => (it.sleepsOnPlane ? `<span class="tag live" title="${Ma
 
 const borderTag = (it) => (it.borderCrossings?.length ? `<span class="tag warn" title="${esc(it.borderCrossings.map((b) => `${b.label} border${b.minutes ? `: about ${b.minutes} min at the border (included in the times); bring your passport` : ": bring your passport (the check is part of boarding)"}`).join("; "))}">Border crossing</span>` : "");
 
-const stretchTag = (it) => (it.stretched?.length ? `<span class="tag warn" title="${esc(it.stretched.map((x) => `The ${x.side} leg is ${dur(x.minutes)}, past your ${dur(x.limit)} limit. \"I can stay overnight\" allows up to double that when you sleep in a hotel on the way.`).join(" "))}">Over your ${it.stretched.map((x) => x.side).join(" and ")} limit</span>` : "");
+const stretchTag = (it) => (it.stretched?.length ? `<span class="tag warn" title="${esc(it.stretched.map((x) => `The ${x.side} leg is ${dur(x.minutes)}, past your ${dur(x.limit)} limit. “${x.side === 'start' ? 'Overnight before I fly' : 'Overnight after I land'}” allows up to double that when you sleep in a hotel on the way.`).join(" "))}">Over your ${it.stretched.map((x) => x.side).join(" and ")} limit</span>` : "");
 
 function tagsHtml(it) {
   const out = [];
@@ -1004,7 +1021,7 @@ function queryFromForm() {
   return {
     origin: places.origin, destination: places.destination, freeStay: places.stay || null, travellers: +els.travellers.value || 1, date: els.date.value, returnDate: p.round ? els.rdate.value : "",
     beforeHours: els.before.value, afterHours: els.after.value, modes: modes(),
-    overnight: p.overnight, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar, borderMode: p.bordermode,
+    overnightStart: nights(p).start, overnightEnd: nights(p).end, positioning: p.positioning, stopover: p.positioningEnd, stopoverHours: p.stopoverHours, ownCar: p.owncar, borderMode: p.bordermode,
     valuePerHour: p.value, pointsCents: p.cents, rankBy: p.rank, bags: p.bags, cabin: p.cabin,
     maxLayovers: p.maxStops, layoverPenalty: p.layoverCost, minFlightHours: p.minHours, sleepValue: p.sleepValue, sleepHours: p.sleepHours,
   };
@@ -1168,7 +1185,7 @@ $("apply-prefs").addEventListener("click", () => els.prefs.close());
 els.prefs.addEventListener("click", (e) => { if (e.target === els.prefs) els.prefs.close(); });
 $("reset-prefs").addEventListener("click", () => {
   setRadio("bags", "personal"); setRadio("rank", "cash"); setRadio("cabin", "economy");
-  els.overnight.checked = false; els.positioning.checked = true; els.owncar.checked = false; setRadio("bordermode", "any");
+  els.overnightStart.checked = false; els.overnightEnd.checked = false; els.positioning.checked = true; els.owncar.checked = false; setRadio("bordermode", "any");
   els.value.value = 0; els.cents.value = 1.4;
   els.maxStops.value = ""; els.layoverCost.value = DEFAULT_LAYOVER_COST; els.minHours.value = 0; els.sleepValue.value = 0; els.sleepHours.value = 6;
   saveForm();
