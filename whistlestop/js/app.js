@@ -8,6 +8,7 @@ import { suggest } from "./places.js";
 import { attachCombobox } from "./combobox.js";
 import { legLink } from "./links.js";
 import { LIVE_PROVIDER_URL } from "./config.js";
+import { createRecorder, createReplay } from "./replay.js";
 import { haversineKm } from "./geo.js";
 
 const $ = (id) => document.getElementById(id);
@@ -181,7 +182,7 @@ function updatePrefsUi() {
   document.querySelectorAll('input[name="triptype"]').forEach((r) => { r.disabled = split && r.value === "round"; });
   syncReturn();
   // a group search = the far traveller (with a stopover) + each local traveller alone + the meeting trip
-  els.costnote.textContent = split ? `About ${oneWay + 30} live searches (two starting places)` : `About ${p.round ? oneWay * 2 : oneWay} live searches${p.round ? " (both ways)" : ""}`;
+  els.costnote.textContent = replay ? "No live searches: replaying saved prices" : split ? `About ${oneWay + 30} live searches (two starting places)` : `About ${p.round ? oneWay * 2 : oneWay} live searches${p.round ? " (both ways)" : ""}`;
 }
 
 function saveForm() {
@@ -336,7 +337,8 @@ function noticeHtml(res) {
     const early = lv.error
       ? `<div class="notice alert"><b>This search stopped early, so these results are incomplete.</b> Only ${num(lv.priced)} airport pair${lv.priced === 1 ? "" : "s"} got a real price before it stopped (${esc(lv.error)}). ${/daily|limit|quota/i.test(lv.error) ? "This is the site’s daily limit on live searches, which resets at midnight UTC. Other airports may well have flights that aren’t shown." : "Searching again in a moment may find more."}</div>`
       : "";
-    return early + `<details class="notice ok"><summary><b>Live prices.</b> ${num(lv.priced)} airport pairs checked in ${lv.calls} live request${lv.calls > 1 ? "s" : ""}${hotels}.</summary><p>Every flight shown is a real quote with its flight number.${dropped} Taxis, trains, buses, ferries and any hotel without a live rate are estimates (marked EST), because there is no real-time source for them.</p>${detail}</details>`;
+    const replayed = replay ? `<div class="notice"><b>Replaying saved prices${replay.savedAt ? ` (saved ${esc(replay.savedAt.slice(0, 10))})` : ""}.</b> No live searches were made. Airport pairs that were not in the saved file come back unpriced.</div>` : "";
+    return replayed + early + `<details class="notice ok"><summary><b>${replay ? "Saved prices" : "Live prices"}.</b> ${num(lv.priced)} airport pairs ${replay ? "found in" : "checked in"} ${lv.calls} ${replay ? "saved lookup" : "live request"}${lv.calls > 1 ? "s" : ""}${hotels}.</summary><p>Every flight shown is a real quote with its flight number.${dropped} Taxis, trains, buses, ferries and any hotel without a live rate are estimates (marked EST), because there is no real-time source for them.</p>${detail}</details>`;
   }
   const why = lv?.error
     ? `Live flight prices couldn’t be fetched right now (${esc(lv.error)}). This is most often the site’s daily limit on live searches being used up. It resets at midnight UTC.`
@@ -952,9 +954,60 @@ document.addEventListener("change", (e) => {
 });
 $("home").addEventListener("click", (e) => { e.preventDefault(); showView("search"); });
 
+// ---------- save and replay real prices ----------
+let replay = null; // saved prices answering the lookups below instead of the live Worker
+const recorder = createRecorder();
+const liveOn = () => !!(LIVE_PROVIDER_URL || replay);
+
+function setupTestData() {
+  const status = $("tdStatus"), save = $("tdSave"), stop = $("tdStop"), file = $("tdFile");
+  const refresh = () => {
+    const c = recorder.counts();
+    save.disabled = c.pairs + c.hotels === 0;
+    stop.hidden = !replay;
+    els.livepill.hidden = !liveOn();
+    els.livepill.classList.toggle("replay", !!replay);
+    els.livepill.lastChild.textContent = replay ? "Saved prices" : "Live prices";
+    status.textContent = replay
+      ? `Replaying saved prices: ${replay.counts().pairs} airport pairs on ${replay.counts().days} day${replay.counts().days === 1 ? "" : "s"}. No live searches are made.`
+      : c.pairs ? `This visit has ${c.pairs} real airport-pair price${c.pairs === 1 ? "" : "s"}${c.hotels ? ` and ${c.hotels} hotel rate${c.hotels === 1 ? "" : "s"}` : ""} ready to save.` : "Nothing to save yet. Run a live search first.";
+    updatePrefsUi();
+  };
+  save.addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(recorder.toJSON(), null, 1)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `whistlestop-prices-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  file.addEventListener("change", async () => {
+    try {
+      const datas = await Promise.all([...file.files].map(async (f) => JSON.parse(await f.text())));
+      replay = createReplay(datas);
+    } catch (e) {
+      status.textContent = e instanceof SyntaxError ? "That file isn't valid JSON." : e.message;
+      return;
+    } finally {
+      file.value = "";
+    }
+    refresh();
+  });
+  stop.addEventListener("click", () => { replay = null; refresh(); });
+  // every real answer the Worker gives from now on is added to what can be saved
+  window.addEventListener("whistlestop:recorded", refresh);
+  // ?replay=<a saved file on this same site>: start already replaying (for testing)
+  const asked = new URLSearchParams(location.search).get("replay");
+  if (asked && new URL(asked, location.href).origin === location.origin) {
+    fetch(asked).then((r) => r.json()).then((d) => { replay = createReplay(d); refresh(); }).catch(() => { status.textContent = "Couldn't load that saved prices file."; });
+  }
+  refresh();
+}
+
 // ---------- live lookups ----------
 // One request prices many airport pairs (the proxy forwards a single batched search, so cost stays low).
 async function livePrices(pairs, date, info = {}) {
+  if (replay) return replay.flights(pairs, date, info); // saved real prices: no live search is made
   const qs = new URLSearchParams({
     from: [...new Set(pairs.map((p) => p.from))].join(","),
     to: [...new Set(pairs.map((p) => p.to))].join(","),
@@ -982,16 +1035,22 @@ async function livePrices(pairs, date, info = {}) {
     // A Worker that doesn't know about classes ignores the setting and sends economy fares: never show those as business.
     if (info.cabin > 1 && body.cabin !== info.cabin) throw new Error("the price proxy is out of date and priced economy - it needs updating for other classes");
     if (info.travellers > 1 && body.partyPrice === "unverified") throw new Error("prices for more than one traveller aren’t verified yet");
+    recorder.flights(date, info, body.results);
+    window.dispatchEvent(new Event("whistlestop:recorded"));
     return body.results || [];
   });
 }
 
 async function liveHotel(hub, checkIn, checkOut) {
+  if (replay) return replay.hotel(`/hotel?${new URLSearchParams({ q: hub.type === "air" ? `hotels near ${hub.name}` : `hotels near ${hub.name}, ${hub.city}`, checkin: checkIn, checkout: checkOut })}`);
   const q = hub.type === "air" ? `hotels near ${hub.name}` : `hotels near ${hub.name}, ${hub.city}`;
   const params = new URLSearchParams({ q, checkin: checkIn, checkout: checkOut });
   return cached(`/hotel?${params}`, async () => {
     const res = await fetch(`${LIVE_PROVIDER_URL}/hotel?${params}`);
-    return res.ok ? res.json() : null;
+    const value = res.ok ? await res.json() : null;
+    recorder.hotel(`/hotel?${params}`, value);
+    window.dispatchEvent(new Event("whistlestop:recorded"));
+    return value;
   });
 }
 
@@ -1098,7 +1157,7 @@ function renderGroup() {
   els.roundbar.innerHTML = "";
   els.summary.innerHTML = `<div class="facts"><b>${esc(names)} → ${esc(shortName(query.destination))}</b><span class="sep"></span><span>${esc(dayLabel(query.date))}</span><span class="sep"></span><span>${esc(cabinText(query) + BAG_LABEL[query.bags])}</span></div><button type="button" class="pillbtn" data-edit>${I.edit}Edit search</button>`;
   const far = g.runs.far;
-  if (LIVE_PROVIDER_URL && !far.live?.active) {
+  if (liveOn() && !far.live?.active) {
     els.notice.innerHTML = noticeHtml(far);
     els.results.innerHTML = "";
     return;
@@ -1123,14 +1182,14 @@ document.addEventListener("click", (e) => {
 async function runSearch() {
   const query = queryFromForm();
   if (places.origin2) {
-    const deps = LIVE_PROVIDER_URL ? { livePrices, liveHotel } : {};
+    const deps = liveOn() ? { livePrices, liveHotel } : {};
     round = null;
     groupState = { g: await planGroup(groupRaw(query), DATA, deps), query };
     renderGroup();
     return;
   }
   groupState = null;
-  const deps = LIVE_PROVIDER_URL ? { livePrices, liveHotel } : {};
+  const deps = liveOn() ? { livePrices, liveHotel } : {};
   if (query.returnDate) {
     const rt = await searchRoundTrip(query, DATA, deps);
     round = { rt, query, active: round?.active === "back" && rt.back ? "back" : "out" };
@@ -1209,4 +1268,4 @@ restoreForm();
 renderRecent();
 fillPrograms();
 renderPointsPrefs();
-if (LIVE_PROVIDER_URL) els.livepill.hidden = false;
+setupTestData();

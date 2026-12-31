@@ -451,6 +451,13 @@ a.primary, button.primary.inline { text-decoration: none; }
 .badge { font-size: 0.65rem; font-weight: 800; letter-spacing: 0.05em; padding: 1px 5px; border-radius: 4px; vertical-align: 1px; }
 .badge.est { background: var(--warn-bg); color: var(--warn-ink); }
 .badge.live { background: var(--brand-soft); color: var(--brand-ink); }
+.testdata { max-width: 920px; margin: 14px auto 0; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.testdata summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.testdata p { margin: 8px 0 0; }
+.td-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.td-row .textbtn { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; background: var(--surface); cursor: pointer; font: inherit; color: var(--ink); }
+.td-row .textbtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.livepill.replay { background: var(--warn-bg, #fdf1d8); color: var(--warn-ink, #7a4b00); }
 footer { padding-top: 12px; padding-bottom: 48px; color: var(--muted); font-size: 0.82rem; max-width: 1200px; }
 footer p { max-width: 920px; margin: 0 auto; }
 #view-results ~ footer, #view-trip ~ footer { }

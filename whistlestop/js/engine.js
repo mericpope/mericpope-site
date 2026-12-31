@@ -872,7 +872,9 @@ export async function search(rawInput, data, deps = {}) {
   // Nothing found: don't just say so - find the smallest change that makes a
   // route appear (probing wider windows with the same estimate model).
   let hint = null;
-  if (!best && !deps._probe && !origin.region && !destination.region) {
+  // The probe works from estimates alone, so it cannot see what real prices ruled out (a minimum flight length, a stop
+  // limit, a seat class). With live prices in play the warnings above already say what removed the routes.
+  if (!best && !deps._probe && !live.active && !origin.region && !destination.region) {
     hint = await findHint(rawInput, data, opts);
     if (hint) {
       // a concrete suggestion replaces the generic "none are linked" sentence
@@ -1665,7 +1667,7 @@ function warn(itineraries, opts, ctx, origin, destination, preWindow, postWindow
     out.push(`${live.droppedByStops} route${live.droppedByStops > 1 ? "s were" : " was"} left out because ${live.droppedByStops > 1 ? "they have" : "it has"} more than ${limit} (your stop limit).`);
   }
   if (live.droppedByLength) {
-    const longest = live.longestMainMinutes ? ` The longest single flight found takes ${hoursMinutes(live.longestMainMinutes)}.` : "";
+    const longest = live.longestMainMinutes ? ` The longest single flight found takes ${hoursMinutes(live.longestMainMinutes)}. Lower "Long flight at least" (now ${opts.minFlightHours} h) in Preferences to see them.` : "";
     out.push(`${live.droppedByLength} route${live.droppedByLength > 1 ? "s were" : " was"} left out because no single flight in ${live.droppedByLength > 1 ? "them" : "it"} reaches your ${opts.minFlightHours}-hour minimum (connecting flights are not added together).${longest}`);
     if (!opts.positioningEnd) out.push(`To get a longer flight into another city and then on to your destination, switch on "Check a stopover".`);
   }
